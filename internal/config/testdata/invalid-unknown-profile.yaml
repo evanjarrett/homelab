@@ -1,0 +1,11 @@
+profiles:
+  basic:
+    arch: amd64
+    platform: metal
+    secureboot: false
+    extensions: []
+
+nodes:
+  - ip: LAN_IP
+    profile: nonexistent
+    role: controlplane
