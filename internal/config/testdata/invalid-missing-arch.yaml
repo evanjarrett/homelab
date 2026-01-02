@@ -1,0 +1,10 @@
+profiles:
+  basic:
+    platform: metal
+    secureboot: false
+    extensions: []
+
+nodes:
+  - ip: LAN_IP
+    profile: basic
+    role: controlplane
