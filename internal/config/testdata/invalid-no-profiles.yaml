@@ -1,6 +1,0 @@
-profiles: {}
-
-nodes:
-  - ip: LAN_IP
-    profile: basic
-    role: controlplane
