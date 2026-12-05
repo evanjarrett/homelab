@@ -15,7 +15,7 @@
 # image out and the model hallucinated a different screen). Oversized image turns
 # fall through to qwen instead. The real home for big image turns is Hermes'
 # `vision_analyze` tool (agent captions the image, then reasons over the text on
-# qwen's 262K window), so agent turns should arrive here text-only; see
+# qwen's 1M window), so agent turns should arrive here text-only; see
 # namespaces/agent/50-hermes.yaml (agent.image_input_mode: text + auxiliary.vision).
 # `claude` is the privacy gate in SHADOW mode: it re-checks the whole
 # conversation for personal data and, today, always answers from llama-server
@@ -142,7 +142,7 @@ spec:
           model: qwen
         models:
         - name: qwen
-          provider_model_id: qwen3.8-27b
+          provider_model_id: qwen4-35b-a3b
           api_format: openai
           backend_refs:
           - name: llama-server
@@ -171,8 +171,8 @@ spec:
       routing:
         modelCards:
         - name: qwen
-          description: 'Main local model: Qwen3.8-27B + MTP on the Strix Halo (llama.cpp).'
-          context_window_size: 262144
+          description: 'Main local model: Qwen4-35B-A3B MoE + MTP on the Strix Halo (llama.cpp).'
+          context_window_size: 1048576
           modality: text
         - name: vision
           description: Qwen3.5-9B on an Arc Pro B50 (vLLM); image understanding.

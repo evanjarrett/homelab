@@ -62,18 +62,22 @@ spec:
             - |
               apk add --no-cache curl
               cd /models
-              BASE="https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main"
-              # Main model: Qwen3.8-27B dense (hybrid Gated-DeltaNet), 262K ctx.
-              # Text-only here: images go to Qwen3.5-9B on a B50 (vllm-vision)
-              # via the semantic router, so no mmproj is loaded.
-              if [ ! -f "Qwen3.8-27B-UD-Q6_K.gguf" ]; then
-                echo "Downloading Qwen3.8-27B UD-Q6_K..."
-                curl -fL -# -o Qwen3.8-27B-UD-Q6_K.gguf.part "$BASE/Qwen3.8-27B-UD-Q6_K.gguf" && mv Qwen3.8-27B-UD-Q6_K.gguf.part Qwen3.8-27B-UD-Q6_K.gguf
-              fi
-              # MTP draft head for speculative decoding (~2x decode on this box).
-              if [ ! -f "mtp-Qwen3.8-27B-Q4_0.gguf" ]; then
-                echo "Downloading Qwen3.8-27B MTP head..."
-                curl -fL -# -o mtp-Qwen3.8-27B-Q4_0.gguf.part "$BASE/MTP/mtp-Qwen3.8-27B-Q4_0.gguf" && mv mtp-Qwen3.8-27B-Q4_0.gguf.part mtp-Qwen3.8-27B-Q4_0.gguf
+              BASE="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main"
+              # Main model: Qwen4-35B-A3B MoE (3B active; Gated DeltaNet + sparse
+              # attention), 1M native ctx. UD-Q6_K is 2 shards: 00002 is the n-gram
+              # (engram/PLE) table, required at load. Text-only here: images go to
+              # Qwen3.5-9B on a B50 (vllm-vision) via the semantic router, so no mmproj.
+              mkdir -p qwen4
+              for f in Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf; do
+                if [ ! -f "qwen4/$f" ]; then
+                  echo "Downloading $f..."
+                  curl -fL -# -o "qwen4/$f.part" "$BASE/UD-Q6_K/$f" && mv "qwen4/$f.part" "qwen4/$f"
+                fi
+              done
+              # MTP draft head for speculative decoding.
+              if [ ! -f "qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf" ]; then
+                echo "Downloading Qwen4-35B-A3B MTP head..."
+                curl -fL -# -o qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf.part "$BASE/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf" && mv qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf.part qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf
               fi
               echo "Models ready."
           volumeMounts:
@@ -86,26 +90,27 @@ spec:
           command: ["llama-server"]
           args:
             - "--model"
-            - "/models/Qwen3.8-27B-UD-Q6_K.gguf"
+            - "/models/qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf"  # llama.cpp loads shard 2 itself
             - "--alias"
-            - "qwen3.8-27b,qwen3.6-35b"  # old name kept so existing clients (HA, Sure, git-summarizer, agent) keep working
+            - "qwen4-35b-a3b,qwen3.8-27b,qwen3.6-35b"  # old names kept so existing clients (HA, Sure, frigate, git-summarizer, agent) keep working
             - "-ngl"
             - "999"                     # offload all layers to GPU
             - "-fa"
             - "on"                      # flash attention
-            - "--jinja"                 # parse model template -> OpenAI tool_calls
-            - "--chat-template-file"    # official template + one patch: allow later system messages
-            - "/templates/chat_template.jinja"  #   (HA injects context mid-conversation; stock template raises)
+            - "--jinja"                 # GGUF's own template -> OpenAI tool_calls (Qwen4's stock template
+                                        #   accepts mid-conversation system messages, so no patched copy)
+            - "-ot"                     # n-gram embedding table on CPU, per Qwen/unsloth guidance
+            - "per_layer_token_embd=CPU"
             - "--reasoning"             # default thinking OFF; agent/coding opt in per request with
             - "off"                     #   chat_template_kwargs enable_thinking:true
-            - "--spec-type"             # MTP speculative decoding: 19-20 tok/s vs ~10 without,
-            - "draft-mtp"               #   ~65% draft acceptance (measured 2026-11-15)
+            - "--spec-type"             # MTP speculative decoding (Qwen3.8-27B: 19-20 tok/s vs ~10
+            - "draft-mtp"               #   without; Qwen4 numbers not measured yet)
             - "--model-draft"
-            - "/models/mtp-Qwen3.8-27B-Q4_0.gguf"
+            - "/models/qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf"
             - "--spec-draft-ngl"
             - "all"
             - "--spec-draft-n-max"
-            - "2"
+            - "3"                       # Qwen's recommended value for Qwen4
             - "--cache-ram"             # host-RAM prompt cache OFF: with MTP it crashes on the 2nd request
             - "0"                       #   (GGML_ASSERT tensor not allocated in state_seq_get_data, build 12418)
             # Sampling: Qwen's non-thinking preset (reasoning is off by default, every
@@ -125,10 +130,14 @@ spec:
             - "--presence-penalty"
             - "1.5"
             - "-c"
-            - "1048576"                 # total KV budget = 4 slots x 262144 native ctx
+            - "2097152"                 # shared KV pool of 2M tokens. Only 10/40 layers keep KV
+                                        #   (~22KB/token f16 incl. indexer keys), so ~45GB. With
+                                        #   ~51GB weights + 2GB MTP: ~98GB of the 112GiB GTT.
             - "-np"
             - "4"                       # 4 server slots
-            - "--no-kv-unified"         # private per-slot KV: each hard-capped at native 262K
+            - "--kv-unified"            # slots share the pool: any one slot can reach the model's
+                                        #   1M native ctx (llama.cpp caps a slot at n_ctx_train),
+                                        #   and the others still keep >=1M between them
             - "--slot-prompt-similarity"  # send each request to the slot whose cached prompt matches best
             - "0.5"
             - "-t"
@@ -175,9 +184,6 @@ spec:
               mountPath: /dev/kfd
             - name: shm
               mountPath: /dev/shm
-            - name: chat-template
-              mountPath: /templates
-              readOnly: true
       volumes:
         - name: models
           persistentVolumeClaim:
@@ -188,9 +194,6 @@ spec:
         - name: kfd
           hostPath:
             path: /dev/kfd
-        - name: chat-template
-          configMap:
-            name: qwen38-chat-template
         - name: shm
           emptyDir:
             medium: Memory
