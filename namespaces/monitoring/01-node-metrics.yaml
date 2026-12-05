@@ -12,7 +12,7 @@ spec:
         kind: HelmRepository
         name: prometheus-community-helmrepo
         namespace: flux-system
-      version: 5.2.0
+      version: 6.0.0
   interval: 2h
   # The DaemonSet rolls one pod per node; across 11 nodes that outran Helm's
   # default 5m wait, so an otherwise-healthy upgrade timed out and Stalled the
