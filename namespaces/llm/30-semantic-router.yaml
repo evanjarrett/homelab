@@ -423,7 +423,7 @@ spec:
     - name: llama-server
       port: 8080
     timeouts:
-      request: 600s
+      request: 10800s   # long prefill on llama-server (see 10-httproute.yaml)
     matches:
     - path:
         type: PathPrefix
@@ -449,7 +449,7 @@ spec:
     - name: privacy-gate
       port: 8080
     timeouts:
-      request: 600s
+      request: 10800s   # long prefill on llama-server (see 10-httproute.yaml)
     matches:
     - path:
         type: PathPrefix
@@ -462,7 +462,7 @@ spec:
     - name: llama-server
       port: 8080
     timeouts:
-      request: 600s
+      request: 10800s   # long prefill on llama-server (see 10-httproute.yaml)
     matches:
     - path:
         type: PathPrefix

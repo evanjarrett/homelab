@@ -83,4 +83,6 @@ spec:
         - name: llm-gateway-istio
           port: 8080
       timeouts:
-        request: 600s
+        # Long: a cold 1M-token prompt takes llama-server ~1.5h to read before
+        # the first token (Qwen4-35B-A3B, measured 2026-12-05).
+        request: 10800s
