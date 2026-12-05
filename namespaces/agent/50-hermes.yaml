@@ -104,8 +104,9 @@ data:
       base_url: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
       # The router has no auth; Hermes still wants a non-empty key.
       api_key: none
-      # qwen (llama.cpp) has ~262K per slot.
-      context_length: 262144
+      # qwen (Qwen4-35B-A3B on llama.cpp): 1M shared KV pool, so one session can
+      # reach the model's 1M native context.
+      context_length: 1048576
     # Image handling: caption-then-reason, not pass-the-image-through.
     #   Before: image_input_mode defaulted to `auto`; Hermes saw the router's
     #   `auto` model as vision-capable, attached the image natively, and the
@@ -116,7 +117,7 @@ data:
     #   Now: `text` mode runs the `vision_analyze` tool up front against an
     #   explicit auxiliary.vision backend (the image alone -> a text caption),
     #   then the main turn goes to the router as TEXT. No image reaches the
-    #   router's `auto` path, so the turn routes to qwen's 262K window and reasons
+    #   router's `auto` path, so the turn routes to qwen's 1M window and reasons
     #   over the caption. `vision_analyze` also stays available as an on-demand tool.
     #
     #   The caption backend points DIRECTLY at vllm-vision, not the gateway: the
@@ -143,6 +144,15 @@ data:
         base_url: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
         api_key: none
         session_affinity_header: x-conversation-id
+        # Long cold prefills: llama-server reads ~1000 tok/s at 26K falling to
+        # ~480 tok/s at 211K and streams nothing until it's done, so Hermes's
+        # stale-stream detector (180s, context-scaled; it killed a 73K-token turn
+        # at 234s) fires on healthy requests. An explicit value is never capped
+        # by the run budget. Matches the 10800s gateway/route timeouts in
+        # namespaces/llm. The gateway inactivity and session-stall watchdogs
+        # don't need changing: Hermes heartbeats while waiting on a stream.
+        stale_timeout_seconds: 10800
+        request_timeout_seconds: 10800
     terminal:
       backend: local
       cwd: /opt/data/hermes/workspace
@@ -166,13 +176,16 @@ data:
         enabled: false
         send: false
         offer_version: 2
-    _config_version: 53
+    _config_version: 56
     mcp_servers:
       fastmail:
         url: https://api.fastmail.com/mcp
         connect_timeout: 6.0
         auth: oauth
         enabled: false
+    display:
+      sections:
+        tools: expanded
 ---
 apiVersion: apps/v1
 kind: Deployment
