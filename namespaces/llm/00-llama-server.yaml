@@ -34,6 +34,25 @@ spec:
     requests:
       storage: 500Gi
 ---
+# Node-local copy of the model files (see 02-model-cache.yaml). Holds the
+# current model (~53GB) plus room to copy a replacement before the old one is
+# pruned. Disposable, so no backups.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: llama-model-cache
+  namespace: llm
+  labels:
+    recurring-job.longhorn.io/source: enabled
+    recurring-job-group.longhorn.io/none: enabled
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-v2-local-cache
+  resources:
+    requests:
+      storage: 150Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,35 +73,32 @@ spec:
       nodeSelector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
       initContainers:
-        - name: download-models
+        # Fill the node-local cache (/models, Longhorn) from NFS (/nfs); files
+        # missing on NFS are downloaded there first. Unlisted cached files are
+        # pruned. Script and details: 02-model-cache.yaml.
+        - name: model-cache
           image: alpine:latest
-          command:
-            - sh
-            - -c
-            - |
-              apk add --no-cache curl
-              cd /models
-              BASE="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main"
-              # Main model: Qwen4-35B-A3B MoE (3B active; Gated DeltaNet + sparse
-              # attention), 1M native ctx. UD-Q6_K is 2 shards: 00002 is the n-gram
-              # (engram/PLE) table, required at load. Text-only here: images go to
-              # Qwen3.5-9B on a B50 (vllm-vision) via the semantic router, so no mmproj.
-              mkdir -p qwen4
-              for f in Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf; do
-                if [ ! -f "qwen4/$f" ]; then
-                  echo "Downloading $f..."
-                  curl -fL -# -o "qwen4/$f.part" "$BASE/UD-Q6_K/$f" && mv "qwen4/$f.part" "qwen4/$f"
-                fi
-              done
-              # MTP draft head for speculative decoding.
-              if [ ! -f "qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf" ]; then
-                echo "Downloading Qwen4-35B-A3B MTP head..."
-                curl -fL -# -o qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf.part "$BASE/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf" && mv qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf.part qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf
-              fi
-              echo "Models ready."
+          command: ["sh", "-c", "apk add --no-cache -q curl rsync && exec sh /scripts/sync.sh"]
+          env:
+            # Main model: Qwen4-35B-A3B MoE (3B active; Gated DeltaNet + sparse
+            # attention), 1M native ctx. UD-Q6_K is 2 shards: 00002 is the n-gram
+            # (engram/PLE) table, required at load. Text-only here: images go to
+            # Qwen3.5-9B on a B50 (vllm-vision) via the semantic router, so no mmproj.
+            # Plus the MTP draft head for speculative decoding.
+            # Keep in step with the --model / --model-draft paths below.
+            - name: MODEL_FILES
+              value: |
+                qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf
+                qwen4/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf
+                qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
           volumeMounts:
             - name: models
+              mountPath: /nfs
+            - name: model-cache
               mountPath: /models
+            - name: model-cache-sync
+              mountPath: /scripts
+              readOnly: true
       containers:
         - name: llama-server
           image: docker.io/kyuz0/amd-strix-halo-toolboxes:vulkan-radv
@@ -148,13 +164,13 @@ spec:
             - "8080"
             - "--metrics"
           env: []
-          # Model load from NFS + 1M-token KV alloc takes ~2min; gate traffic until /health is green.
+          # Model load: ~9min from NFS, about a minute from the local cache; gate traffic until /health is green.
           startupProbe:
             httpGet:
               path: /health
               port: 8080
             periodSeconds: 10
-            failureThreshold: 60        # up to ~10min before giving up
+            failureThreshold: 90        # up to ~15min before giving up
           readinessProbe:
             httpGet:
               path: /health
@@ -173,8 +189,9 @@ spec:
           securityContext:
             privileged: true
           volumeMounts:
-            - name: models
+            - name: model-cache         # local copy, filled by the model-cache init container
               mountPath: /models
+              readOnly: true
             - name: models
               mountPath: /cache
               subPath: cache
@@ -188,6 +205,12 @@ spec:
         - name: models
           persistentVolumeClaim:
             claimName: llama-models
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: llama-model-cache
+        - name: model-cache-sync
+          configMap:
+            name: model-cache-sync
         - name: dri
           hostPath:
             path: /dev/dri

@@ -1,0 +1,26 @@
+# StorageClass for node-local caches of data that lives elsewhere (model weights
+# copied from the NFS share). One V2 replica on the node that uses it: the data
+# is disposable, so no 3x writes and no cross-node rebuild traffic. best-effort
+# locality moves the replica to whichever node attaches the volume.
+#
+# PVCs using this should opt out of the nightly backup (the `default` recurring
+# job group covers every volume that isn't in another group):
+#   labels:
+#     recurring-job.longhorn.io/source: enabled
+#     recurring-job-group.longhorn.io/none: enabled
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-v2-local-cache
+provisioner: driver.longhorn.io
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+parameters:
+  numberOfReplicas: "1"
+  dataEngine: "v2"
+  dataLocality: "best-effort"
+  fsType: "ext4"
+  staleReplicaTimeout: "30"
+  disableRevisionCounter: "true"
+  unmapMarkSnapChainRemoved: "ignored"
