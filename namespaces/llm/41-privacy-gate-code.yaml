@@ -72,7 +72,7 @@ data:
         taint_ttl_days: float = 30.0
         id_headers: list = field(default_factory=lambda: ["x-conversation-id", "x-openwebui-chat-id", "x-session-id"])
         local_url: str = "http://llama-server.llm.svc.cluster.local:8080"
-        local_model: str = "qwen3.8-27b"
+        local_model: str = "qwen4-35b-a3b"
         upstream_timeout: float = 600.0
         classifier_enabled: bool = True
         classifier_url: str = "http://vllm-vision.llm.svc.cluster.local:8080"

@@ -10,7 +10,7 @@ client -> llm-gateway (Envoy) --ext_proc--> semantic-router
              | x-selected-model: claude   (keywords / >=128K tokens / complexity hard)
              v
         privacy-gate :8080
-             | sensitive or error  -> llama-server (model qwen3.8-27b)  x-privacy-gate: local; reason=...
+             | sensitive or error  -> llama-server (model qwen4-35b-a3b)  x-privacy-gate: local; reason=...
              | clean (shadow)      -> llama-server                      x-privacy-gate: shadow-local
              | clean (enforce)     -> NOT WIRED: falls back to local, reason=cloud_unwired
 ```
@@ -75,7 +75,7 @@ GENERATED ConfigMap `../41-privacy-gate-code.yaml`. Python stdlib only, running 
    - classifier disabled (`clf_disabled`)
    - any exception inside the gate (`gate_error`)
 5. **Sensitive**: taint the id, forward to llama-server with `model` rewritten to
-   `qwen3.8-27b`, and send `x-privacy-gate: local; reason=<codes>`.
+   `qwen4-35b-a3b`, and send `x-privacy-gate: local; reason=<codes>`.
 6. **Clean**: shadow mode logs it, counts `privacy_gate_would_escalate_total`, forwards to
    llama-server, and sends `x-privacy-gate: shadow-local`.
 

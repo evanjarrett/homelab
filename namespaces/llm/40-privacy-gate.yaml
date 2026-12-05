@@ -79,7 +79,7 @@ spec:
             - name: GATE_LOCAL_URL
               value: http://llama-server.llm.svc.cluster.local:8080
             - name: GATE_LOCAL_MODEL
-              value: qwen3.8-27b
+              value: qwen4-35b-a3b
             # Classifier calls vllm-vision directly (never the router: no loops).
             - name: GATE_CLASSIFIER_URL
               value: http://vllm-vision.llm.svc.cluster.local:8080
