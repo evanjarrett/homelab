@@ -1,0 +1,85 @@
+# Node-local model cache: a reusable init-container script. NFS
+# (llama-models PV, Pool-1.18.6/kubernetes/llama-models) stays the source of
+# truth; each server keeps the files it needs on a local Longhorn volume
+# (storage class longhorn-v2-local-cache), so a restart reads weights from local
+# NVMe instead of NFS (Qwen4-35B-A3B: ~9 min over NFS).
+#
+# To use it in a Deployment:
+#   - a PVC on longhorn-v2-local-cache (opted out of backups, see the storage class)
+#   - an init container (any image with sh; alpine gets curl + rsync) that mounts
+#     this ConfigMap, the NFS share at /nfs and the cache at /models, and runs
+#     `sh /scripts/sync.sh` with MODEL_FILES set: one entry per line,
+#       <path relative to the NFS share> [download URL]
+#     A path can be a file or a directory (e.g. an HF hub repo dir,
+#     hf/hub/models--Org--Name). A file missing on NFS is downloaded to NFS
+#     first from its URL; a directory must already be on NFS.
+#   - the server reads /models/<path>.
+# Cached files not listed in MODEL_FILES are deleted, so swapping a model needs
+# only a MODEL_FILES edit (plus the server's flags).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: model-cache-sync
+  namespace: llm
+data:
+  sync.sh: |
+    #!/bin/sh
+    set -eu
+    SRC="${SRC:-/nfs}"
+    DST="${DST:-/models}"
+    want="$(mktemp)"
+
+    # Parse MODEL_FILES into the wanted list (skip blanks and comments), and
+    # fail before touching the cache if an entry can't be satisfied (a typo
+    # would otherwise prune the whole cache first).
+    while read -r rel url; do
+      case "$rel" in ""|\#*) continue ;; esac
+      if [ ! -e "$SRC/$rel" ] && [ -z "${url:-}" ]; then
+        echo "[cache] $rel: not on NFS and no URL"; exit 1
+      fi
+      echo "$rel" >> "$want"
+    done <<EOF
+    ${MODEL_FILES:-}
+    EOF
+    [ -s "$want" ] || { echo "[cache] MODEL_FILES is empty"; exit 1; }
+
+    # Prune first: frees space before a model swap copies the new files.
+    find "$DST" -mindepth 1 \( -type f -o -type l \) 2>/dev/null | while read -r f; do
+      rel="${f#"$DST"/}"
+      case "$rel" in lost+found/*) continue ;; esac
+      keep=0
+      while read -r w; do
+        case "$rel" in "$w"|"$w"/*) keep=1; break ;; esac
+      done < "$want"
+      [ "$keep" = 1 ] || { echo "[cache] prune $rel"; rm -f "$f"; }
+    done
+    find "$DST" -mindepth 1 -type d -empty ! -name lost+found -delete 2>/dev/null || true
+
+    while read -r rel url; do
+      case "$rel" in ""|\#*) continue ;; esac
+      if [ ! -e "$SRC/$rel" ]; then
+        [ -n "${url:-}" ] || { echo "[cache] $rel: not on NFS and no URL"; exit 1; }
+        echo "[cache] $rel: downloading to NFS"
+        mkdir -p "$(dirname "$SRC/$rel")"
+        curl -fL --retry 3 -sS -o "$SRC/$rel.part" "$url"
+        mv "$SRC/$rel.part" "$SRC/$rel"
+      fi
+      if [ -d "$SRC/$rel" ]; then
+        echo "[cache] $rel/: rsync"
+        mkdir -p "$DST/$rel"
+        rsync -a --delete "$SRC/$rel/" "$DST/$rel/"
+      elif [ -f "$DST/$rel" ] && [ "$(stat -c %s "$SRC/$rel")" = "$(stat -c %s "$DST/$rel")" ]; then
+        echo "[cache] $rel: cached"
+      else
+        echo "[cache] $rel: copying from NFS"
+        mkdir -p "$(dirname "$DST/$rel")"
+        t0=$(date +%s)
+        cp "$SRC/$rel" "$DST/$rel.part"
+        mv "$DST/$rel.part" "$DST/$rel"
+        echo "[cache] $rel: copied in $(( $(date +%s) - t0 ))s"
+      fi
+    done <<EOF
+    ${MODEL_FILES}
+    EOF
+    df -h "$DST" | tail -1
+    echo "[cache] ready"
