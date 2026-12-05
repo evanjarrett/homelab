@@ -50,6 +50,11 @@
       "automerge": false
     },
     {
+      "description": "Bluesky mis-tagged 0.4.6000 as 0.4.600, so Renovate thinks the older 0.4.50xx tags are newer. Skip 0.4.5xxx; the next real tag (0.4.6001+) sorts correctly again.",
+      "matchPackageNames": ["ghcr.io/bluesky-social/pds"],
+      "allowedVersions": "!/^v?0\\.4\\.5\\d{3}$/"
+    },
+    {
       "description": "Private, self-built images on atcr.io (no Renovate creds; custom tag schemes) — don't track. Only versioned tags trigger lookups; :latest images (e.g. git-summarizer) never complained because Renovate skips them.",
       "matchPackageNames": ["atcr.io/**"],
       "enabled": false
