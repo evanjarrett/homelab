@@ -130,14 +130,14 @@ spec:
             - "--presence-penalty"
             - "1.5"
             - "-c"
-            - "2097152"                 # shared KV pool of 2M tokens. Only 10/40 layers keep KV
-                                        #   (~22KB/token f16 incl. indexer keys), so ~45GB. With
-                                        #   ~51GB weights + 2GB MTP: ~98GB of the 112GiB GTT.
+            - "1048576"                 # shared KV pool of 1M tokens = the model's native ctx.
+                                        #   2M OOMKilled the node during load (2026-12-05): with
+                                        #   unified KV each slot's n_ctx is the whole pool (no cap
+                                        #   at n_ctx_train), and host RAM ran out.
             - "-np"
             - "4"                       # 4 server slots
-            - "--kv-unified"            # slots share the pool: any one slot can reach the model's
-                                        #   1M native ctx (llama.cpp caps a slot at n_ctx_train),
-                                        #   and the others still keep >=1M between them
+            - "--kv-unified"            # slots share the pool: any one slot can reach 1M, but
+                                        #   the 4 slots' contexts together can't exceed 1M
             - "--slot-prompt-similarity"  # send each request to the slot whose cached prompt matches best
             - "0.5"
             - "-t"
