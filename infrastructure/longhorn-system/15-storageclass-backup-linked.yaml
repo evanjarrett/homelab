@@ -1,0 +1,33 @@
+# StorageClass for the throwaway clones the backup jobs (frigate, atproto) make
+# from VolumeSnapshots. These live only for one backup run.
+#
+# cloneMode linked-clone: the clone shares the snapshot's data on the source
+# replica's disk, so it is ready at once and uses no space up front. The old
+# full-copy class (longhorn-v2-backup-clone) copied the whole volume each night
+# and placed it by scheduled (thin) space, not real free space: the ~97 GiB
+# frigate-media copy landed on .161 (70 GB really free), filled its disk at 97%
+# (SPDK ENOSPC -> "Input/output error"), and the worker waited 6h. Most nights
+# 2026-12-02..05 failed that way, and a full disk fails writes for every volume
+# on that node.
+#
+# Linked clones must sit on the same disk as a source replica and have at most
+# as many replicas as the source, so 1 replica and no data locality
+# (best-effort would rebuild a full copy on the worker's node). Size must equal
+# the source volume's (the worker's claim templates request exactly that).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-v2-backup-linked
+provisioner: driver.longhorn.io
+allowVolumeExpansion: false
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+parameters:
+  numberOfReplicas: "1"
+  dataEngine: "v2"
+  cloneMode: "linked-clone"
+  dataLocality: "disabled"
+  fsType: "ext4"
+  staleReplicaTimeout: "30"
+  disableRevisionCounter: "true"
+  unmapMarkSnapChainRemoved: "ignored"
