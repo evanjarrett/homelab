@@ -1,7 +1,7 @@
 # App-data offsite backup for Frigate.
 #
 # Flow (nightly): snapshot the frigate-config + frigate-media Longhorn v2 volumes
-# via CSI VolumeSnapshot -> a worker Job mounts read-only full-copy clones of those
+# via CSI VolumeSnapshot -> a worker Job mounts read-only linked clones of those
 # snapshots (generic ephemeral volumes) -> copies the *real files* to TrueNAS NFS
 # at /mnt/Pool-1.18.6/backup/frigate. TrueNAS TrueCloud task #2 then sweeps that
 # dataset to Storj. This avoids ever crawling the Longhorn block store.
@@ -154,7 +154,7 @@ data:
               ephemeral:
                 volumeClaimTemplate:
                   spec:
-                    storageClassName: longhorn-v2-backup-clone
+                    storageClassName: longhorn-v2-backup-linked
                     accessModes: ["ReadWriteOnce"]
                     dataSource:
                       apiGroup: snapshot.storage.k8s.io
@@ -167,7 +167,7 @@ data:
               ephemeral:
                 volumeClaimTemplate:
                   spec:
-                    storageClassName: longhorn-v2-backup-clone
+                    storageClassName: longhorn-v2-backup-linked
                     accessModes: ["ReadWriteOnce"]
                     dataSource:
                       apiGroup: snapshot.storage.k8s.io

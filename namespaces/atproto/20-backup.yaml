@@ -1,7 +1,7 @@
 # App-data offsite backup for the atproto PDS.
 #
 # Flow (nightly): snapshot the pds Longhorn v2 volume via CSI VolumeSnapshot ->
-# a worker Job mounts a read-only full-copy clone of that snapshot (generic
+# a worker Job mounts a read-only linked clone of that snapshot (generic
 # ephemeral volume) -> tars the whole /pds tree (sqlite DBs + blob store) to
 # TrueNAS NFS at /mnt/Pool-1.18.6/backup/pds. TrueNAS TrueCloud task #2 then
 # sweeps that dataset to Storj. Self-owned backup, independent of the 3rd-party
@@ -197,7 +197,7 @@ data:
               ephemeral:
                 volumeClaimTemplate:
                   spec:
-                    storageClassName: longhorn-v2-backup-clone
+                    storageClassName: longhorn-v2-backup-linked
                     accessModes: ["ReadWriteOnce"]
                     dataSource:
                       apiGroup: snapshot.storage.k8s.io

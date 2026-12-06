@@ -18,7 +18,7 @@ value: "3"
 # Node drain: let a drain (talosctl shutdown/upgrade) finish once the node's
 # last-replica volumes have detached. The default, block-if-contains-last-replica,
 # blocks forever on single-replica volumes (longhorn-v2-local-cache model caches,
-# longhorn-v2-backup-clone clones), whose pods can't move elsewhere; .163's
+# longhorn-v2-backup-linked clones), whose pods can't move elsewhere; .163's
 # shutdown hung on llama-model-cache 2026-12-05. A volume still in use keeps
 # blocking, and a drain never deletes replicas: they return when the node boots.
 apiVersion: longhorn.io/v1beta2
