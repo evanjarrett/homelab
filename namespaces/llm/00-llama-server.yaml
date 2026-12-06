@@ -59,7 +59,9 @@ metadata:
   name: llama-server
   namespace: llm
 spec:
-  replicas: 1
+  # Fallback: Radiance (03-radiance.yaml) is the main server since 2026-12-06.
+  # To switch back, set this to 1 and radiance's replicas to 0 (they share the GPU).
+  replicas: 0
   strategy:
     type: Recreate
   selector:
@@ -69,6 +71,7 @@ spec:
     metadata:
       labels:
         app: llama-server
+        llm-backend: main         # selected by the llama-server Service
     spec:
       nodeSelector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
@@ -235,8 +238,11 @@ metadata:
   name: llama-server
   namespace: llm
 spec:
+  # Whichever main LLM server is running (radiance, or llama-server as the
+  # fallback) carries this label. The Service keeps the llama-server name so
+  # clients need no change.
   selector:
-    app: llama-server
+    llm-backend: main
   ports:
     - port: 8080
       targetPort: 8080
