@@ -127,8 +127,11 @@ spec:
             - "all"
             - "--spec-draft-n-max"
             - "3"                       # Qwen's recommended value for Qwen4
-            - "--cache-ram"             # host-RAM prompt cache OFF: with MTP it crashes on the 2nd request
-            - "0"                       #   (GGML_ASSERT tensor not allocated in state_seq_get_data, build 12418)
+            - "--cache-ram"             # host-RAM prompt cache: a conversation pushed out of its slot is
+            - "8192"                    #   restored from RAM instead of re-prefilled (tested 2026-12-05,
+                                        #   build 13016: 14K of 16K tokens restored, no MTP crash; the
+                                        #   build 12418 crash is gone). 8 GiB, not more: ~27 GiB of host
+                                        #   RAM is free with the 1M KV pool, and this is a control plane.
             # Sampling: Qwen's non-thinking preset (reasoning is off by default, every
             # router decision has use_reasoning: false). Without these the GGUF's
             # thinking-mode defaults applied (temp 1.0, top_p 0.95, presence 0), and
@@ -156,6 +159,10 @@ spec:
                                         #   the 4 slots' contexts together can't exceed 1M
             - "--slot-prompt-similarity"  # send each request to the slot whose cached prompt matches best
             - "0.5"
+            - "-b"                      # prompt batch 2048 tokens (default ub 512): +10% prefill
+            - "2048"                    #   (1021->1118 tok/s @21K, 737->816 @87K). 4096 gave no more
+            - "-ub"                     #   and cost +5 GiB GTT.
+            - "2048"
             - "-t"
             - "16"
             - "--host"
