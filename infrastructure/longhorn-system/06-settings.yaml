@@ -14,3 +14,16 @@ metadata:
   name: concurrent-automatic-engine-upgrade-per-node-limit
   namespace: longhorn-system
 value: "3"
+---
+# Node drain: let a drain (talosctl shutdown/upgrade) finish once the node's
+# last-replica volumes have detached. The default, block-if-contains-last-replica,
+# blocks forever on single-replica volumes (longhorn-v2-local-cache model caches,
+# longhorn-v2-backup-clone clones), whose pods can't move elsewhere; .163's
+# shutdown hung on llama-model-cache 2026-12-05. A volume still in use keeps
+# blocking, and a drain never deletes replicas: they return when the node boots.
+apiVersion: longhorn.io/v1beta2
+kind: Setting
+metadata:
+  name: node-drain-policy
+  namespace: longhorn-system
+value: "allow-if-replica-is-stopped"
