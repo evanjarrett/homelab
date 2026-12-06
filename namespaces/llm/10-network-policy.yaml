@@ -109,8 +109,10 @@ spec:
   egress:
     - to:
         - podSelector:
-            matchLabels:
-              app: llama-server
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [llama-server, radiance]
       ports:
         - protocol: TCP
           port: 8080
@@ -171,7 +173,7 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: [llama-server, vllm-vision, vllm-embed, privacy-gate]
+                values: [llama-server, radiance, vllm-vision, vllm-embed, privacy-gate]
       ports:
         - protocol: TCP
           port: 8080
@@ -186,7 +188,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [llama-server, vllm-vision, vllm-embed, privacy-gate]
+        values: [llama-server, radiance, vllm-vision, vllm-embed, privacy-gate]
   policyTypes:
     - Ingress
   ingress:
@@ -253,7 +255,7 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: [llama-server, vllm-vision]
+                values: [llama-server, radiance, vllm-vision]
       ports:
         - protocol: TCP
           port: 8080
@@ -268,7 +270,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [llama-server, vllm-vision]
+        values: [llama-server, radiance, vllm-vision]
   policyTypes:
     - Ingress
   ingress:

@@ -1,0 +1,170 @@
+# Radiance: the main LLM server on the Strix Halo (.163), in place of
+# llama-server (00-llama-server.yaml, kept at replicas 0 as the fallback).
+#
+# Radiance (codeberg.org/StillDeadcode/radiance) is a C++/HIP engine for AMD GPUs
+# with its own .rad model format. Measured 2026-12-06 on Qwen4-35B-A3B against
+# llama.cpp Vulkan UD-Q6_K:
+#   prefill  3022 tok/s @21K (1118), 2674 @87K (816), 2493 @174K (~480)
+#   decode   57-104 tok/s single (53), ~55-60 deep in a 174K context
+#   4 concurrent: 114 tok/s total (~70)
+#
+# Clients reach it through the llama-server Service, which selects
+# llm-backend: main. To fall back: set replicas here to 0 and in
+# 00-llama-server.yaml to 1.
+#
+# Traps:
+#   - The official stilldeadcode/radiance image fails on gfx1151 (no kernel for
+#     op hc_write_read). kyuz0's build of the same 2.6.0 commit works: pinned below.
+#   - The model loads from the node-local Longhorn cache (llama-model-cache,
+#     02-model-cache.yaml). In the 2026-12-06 test, Radiance reading it at ~2 GB/s
+#     coincided with spdk_tgt dying on .163 (every V2 volume on the node dropped,
+#     load failed with "staged weight(s) were never delivered"). One occurrence,
+#     cause unknown. If it recurs, mount llama-models (NFS, ~0.3 GB/s, ~2 min
+#     load) at /models instead and drop the init container.
+#   - Hermes sends reasoning_effort "medium", which the Qwen4 template refuses
+#     (it takes xhigh/high/low/off): reasoning-effort-map rewrites it.
+#   - Startup warns "small-bar" (512 MiB). On this APU that is the UMA carve-out;
+#     the GTT memory is host RAM and is not reached through the BAR. Ignore it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: radiance-config
+  namespace: llm
+data:
+  server.yaml: |
+    server:
+      host: 0.0.0.0
+      port: 8080
+    cards: [0]
+    models:
+      qwen4-35b-a3b:
+        # 8-bit RTN, model + n-gram table + DFlash2 drafter in one file (58.2 GB).
+        # StillDeadcode/qwen4-35b-a3b-iq8r-rtn @7e3f4bfd (the revision kyuz0 tested).
+        model: /models/radiance/qwen4-35b-a3b-iq8r-df2.rad
+        # Old names kept so existing clients (HA, Sure, frigate, git-summarizer,
+        # agent, the router) keep working.
+        aliases: [qwen3.8-27b, qwen3.6-35b]
+        max-model-len: 1048576      # one sequence can reach 1M; the 4 share the KV pool
+        max-num-seqs: 4             # (~1.1 full 1M sessions in 21 GiB)
+        gpu-memory-mib: 81920       # kyuz0's figure for this model on 128 GB hosts
+        kv-cache-dtype: bf16
+        num-speculative-tokens: 7   # DFlash2 drafter
+        # Thinking off by default, as with llama-server; clients opt in per
+        # request (chat_template_kwargs enable_thinking).
+        reasoning-effort: none
+        reasoning-effort-map: medium=off,minimal=off,none=off
+        # Qwen's non-thinking sampling preset (same as llama-server had).
+        temp: 0.7
+        top-p: 0.8
+        top-k: 20
+        min-p: 0
+        presence-penalty: 1.5
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: radiance
+  namespace: llm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: radiance
+  template:
+    metadata:
+      labels:
+        app: radiance
+        llm-backend: main         # selected by the llama-server Service
+      annotations:
+        # Restart when the config changes (bump by hand with the ConfigMap).
+        radiance.j5t.io/config-rev: "1"
+    spec:
+      nodeSelector:
+        feature.node.kubernetes.io/custom-amd.gpu: "true"
+      initContainers:
+        # Fill the node-local cache from NFS (downloading to NFS first if
+        # missing). Script: 02-model-cache.yaml. The llama.cpp files stay listed
+        # so the llama-server fallback starts from cache too (111 of 147 GB).
+        - name: model-cache
+          image: alpine:latest
+          command: ["sh", "-c", "apk add --no-cache -q curl rsync && exec sh /scripts/sync.sh"]
+          env:
+            - name: MODEL_FILES
+              value: |
+                radiance/qwen4-35b-a3b-iq8r-df2.rad https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iq8r-rtn/resolve/7e3f4bfd8a54687af4be6066ee30508b51b7e84b/qwen4-35b-a3b-iq8r-df2.rad
+                qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf
+                qwen4/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf
+                qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
+          volumeMounts:
+            - name: models
+              mountPath: /nfs
+            - name: model-cache
+              mountPath: /models
+            - name: model-cache-sync
+              mountPath: /scripts
+              readOnly: true
+      containers:
+        - name: radiance
+          image: docker.io/kyuz0/amd-strix-halo-toolboxes:radiance-rocm-10.1@sha256:d96f8afc63ede5ded83e8dce463d6f9970062b8fe5e25f9018ba970d01991bfc
+          command: ["radiance", "--config", "/config/server.yaml"]
+          ports:
+            - containerPort: 8080
+              name: http
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 60      # ~1-3 min load; up to 10 min
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "8"
+            limits:
+              cpu: "16"
+              amd.com/gpu: 1
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: model-cache         # local copy, filled by the init container
+              mountPath: /models
+              readOnly: true
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: dri
+              mountPath: /dev/dri
+            - name: kfd
+              mountPath: /dev/kfd
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: llama-models   # NFS: source of truth for the cache
+        - name: model-cache
+          persistentVolumeClaim:
+            claimName: llama-model-cache
+        - name: model-cache-sync
+          configMap:
+            name: model-cache-sync
+        - name: config
+          configMap:
+            name: radiance-config
+        - name: dri
+          hostPath:
+            path: /dev/dri
+        - name: kfd
+          hostPath:
+            path: /dev/kfd
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi
