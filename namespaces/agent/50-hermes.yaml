@@ -471,6 +471,40 @@ spec:
               mountPath: /opt/data
             - name: dashboard-tmp
               mountPath: /tmp
+        # Read-only file server for $HERMES_HOME/cache/generated/images, so Open WebUI can show
+        # jett's generated images. Hermes's API server inlines MEDIA:<path> tags as images only
+        # in NON-streaming replies; Open WebUI streams, so it gets the bare path. Its global
+        # filter open-webui-functions/hermes_media_filter.py fetches the file from here, stores it
+        # as an Open WebUI file and links it. Cluster-internal only (no route); serves just this
+        # directory (http.server refuses paths outside it), and readiness does not depend on it.
+        - name: media
+          image: docker.io/nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              dir=/opt/data/hermes/cache/generated/images
+              while [ ! -d "$dir" ]; do sleep 10; done
+              exec /opt/hermes/.venv/bin/python -m http.server 8643 --bind 0.0.0.0 --directory "$dir"
+          ports:
+            - name: media
+              containerPort: 8643
+          resources:
+            requests:
+              cpu: 5m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -506,3 +540,6 @@ spec:
     - name: http-dash
       port: 9119
       targetPort: dash
+    - name: http-media
+      port: 8643
+      targetPort: media
