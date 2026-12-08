@@ -1,0 +1,2 @@
+# Reference files for settings stored outside Kubernetes; not manifests.
+namespaces/agent/open-webui-images/
