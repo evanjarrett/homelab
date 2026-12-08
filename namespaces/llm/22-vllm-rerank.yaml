@@ -9,19 +9,22 @@
 #   probability: values sit close together (around -3.4 to -3.9); use them only
 #   to order candidates.
 #
-# API: POST /classify with
+# API, text documents: POST /rerank (also /v1/rerank, /v2/rerank; Jina/Cohere
+#   shape) {"model": "rerank", "query": "...", "documents": ["...", ...]}
+#   -> results[].relevance_score. Needs the --chat-template below; without it
+#   the scores are wrong (squashed together).
+# API, image documents: POST /classify with
 #   {"model": "rerank", "add_special_tokens": false, "use_activation": false,
 #    "messages": [{"role": "query", "content": "..."},
 #                 {"role": "document", "content": "..." | [{"type": "image_url", ...}]}]}
 #   -> data[0].probs[0]. The card says /score and /rerank can mishandle this
-#   checkpoint's image placeholders, so use /classify.
+#   checkpoint's image placeholders.
 #
-# Verified 2026-12-08 on intel/llm-scaler-vllm 1.5 (vLLM 0.26.1, transformers
-# 5.8): scores match NVIDIA's reference model.py to 3 decimals (-3.459 / -3.699
-# / -3.864 vs -3.461 / -3.697 / -3.863). The checkpoint's custom class loads as
-# Mistral3ForConditionalGeneration + --convert classify (num_labels 1); vLLM maps
-# language_model.score.weight onto its head. Plain transformers 5.8 does NOT
-# (it leaves score.weight randomly initialised), so never use it as a reference.
+# Runtime: upstream vllm/vllm-openai-xpu v0.35.0 (see 21-vllm-embed.yaml); it
+# loads Mistral3ForSequenceClassification natively. Verified 2026-12-08: /rerank
+# and /classify both give -3.461 / -3.698 / -3.864, matching NVIDIA's reference
+# model.py (-3.461 / -3.697 / -3.863). Plain transformers 5.8 leaves score.weight
+# randomly initialised, so never use it as a reference.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -51,7 +54,7 @@ spec:
                   app: vllm-vision
       containers:
         - name: vllm
-          image: intel/llm-scaler-vllm:1.5
+          image: vllm/vllm-openai-xpu:v0.35.0
           imagePullPolicy: IfNotPresent
           env:
             - name: MODEL
@@ -71,8 +74,7 @@ spec:
               exec vllm serve "${MODEL}" --revision "${REVISION}" \
                 --served-model-name "${SERVED_NAME}" \
                 --host 0.0.0.0 --port 8080 \
-                --runner pooling --convert classify \
-                --hf-overrides '{"architectures": ["Mistral3ForConditionalGeneration"], "num_labels": 1}' \
+                --runner pooling \
                 --pooler-config '{"seq_pooling_type": "MEAN", "use_activation": false}' \
                 --chat-template "${TEMPLATE}" \
                 --chat-template-content-format openai \
@@ -80,8 +82,7 @@ spec:
                 --gpu-memory-utilization 0.25 \
                 --max-model-len 8192 \
                 --max-num-batched-tokens 8192 \
-                --limit-mm-per-prompt '{"image": 1, "video": 0}' \
-                --enforce-eager
+                --limit-mm-per-prompt '{"image": 1, "video": 0}'
           ports:
             - name: http
               containerPort: 8080
