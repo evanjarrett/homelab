@@ -15,21 +15,20 @@
 #     </s><s><predict_bbox><predict_classes><output_markdown><predict_text_in_pic>
 #   with temperature 0, top_k 1, repetition_penalty 1.1, max_tokens 8744,
 #   skip_special_tokens false. Turn the raw output into Markdown/blocks with
-#   postprocessing.postprocess_document() from the model repo (also in the
-#   overlay below).
+#   postprocessing.postprocess_document() from the model repo (client side;
+#   needs beautifulsoup4).
 #
-# Runtime: NVIDIA ships Parse as a vLLM plugin (nemotron-parse, validated on vLLM
-# 0.26.0; intel/llm-scaler-vllm 1.5 is 0.26.1). The plugin insists on
-# transformers >= 5.14.1, but the image has 5.8, which embed/rerank need (5.19
-# breaks vLLM 0.26's Mistral3 import). So this pod alone gets an overlay on
-# PYTHONPATH, built once by the init container on NFS: transformers 5.19.0,
-# tokenizers 0.23.3, huggingface_hub 1.33.0 + hf-xet 1.8.2 (5.19 imports
-# huggingface_hub.utils.httpx; the image's 1.30 lacks it), timm 1.0.22,
-# beautifulsoup4 + soupsieve, and the plugin, all --no-deps so Intel's XPU torch
-# stays untouched. Bump OVERLAY to rebuild it. The plugin's version
-# check rejects pre-release builds and Intel's is "0.26.1.dev0", so it is
-# patched to accept them. The DFlash2 speculator (faster batch parsing) is not enabled;
-# untested on XPU.
+# Runtime: upstream vllm/vllm-openai-xpu v0.35.0 (see 21-vllm-embed.yaml),
+# which has Parse built in (RadioMBartPrefixForCausalLM, plus the DFlash/MTP
+# drafter). NVIDIA's nemotron-parse plugin is NOT installed: it pins vLLM < 0.33
+# and was only needed on 0.26. Tested 2026-12-08: receipt parsed in 1.3 s cold,
+# 0.4 s warm (2.2 s on 0.26 with the plugin).
+# Memory: the profiler reserves activations for a max-size page at the batch
+# budget. At 0.20 / 16K context / 8K batch it had no room for KV cache, so:
+# 4096 batched tokens (one page image fits), 12288 context (8744 max output +
+# page), 0.22 of the card -> ~26.5K tokens of KV cache, ~2 full-length pages at
+# once. The DFlash2 speculator (faster batch parsing) is not enabled; untested
+# on XPU and it needs more memory.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -57,54 +56,13 @@ spec:
               labelSelector:
                 matchLabels:
                   app: vllm-vision
-      initContainers:
-        - name: overlay
-          image: intel/llm-scaler-vllm:1.5
-          imagePullPolicy: IfNotPresent
-          env:
-            - name: HF_HOME
-              value: /models/hf
-            - name: REVISION
-              value: b2df0e5fcedd292f502e92255d5d3db5b8070685
-            - name: OVERLAY
-              value: nemotron-parse-b2df0e5fcedd-v2
-          command: ["/bin/bash", "-c"]
-          args:
-            - |
-              set -euo pipefail
-              SNAP="${HF_HOME}/hub/models--nvidia--Nemotron-3.5-Parse/snapshots/${REVISION}"
-              T="/models/pyenv/${OVERLAY}"
-              if [ ! -d "$SNAP" ]; then
-                hf download nvidia/Nemotron-3.5-Parse --revision "$REVISION" --quiet
-              fi
-              if [ -f "$T/.ready" ]; then echo "[overlay] $T ready"; exit 0; fi
-              rm -rf "$T.tmp" /tmp/src && mkdir -p /tmp/src
-              # Only the package files (as NVIDIA's Dockerfile copies them), not the weights.
-              for f in pyproject.toml LICENSE THIRD_PARTY_NOTICES.md TOKENIZER_ATTRIBUTION.md \
-                       postprocessing.py latex2html.py nemotron_parse vllm_tied_patch; do
-                cp -rL "$SNAP/$f" /tmp/src/
-              done
-              pip install --no-deps --no-build-isolation --no-cache-dir --target "$T.tmp" \
-                transformers==5.19.0 tokenizers==0.23.3 huggingface_hub==1.33.0 hf-xet==1.8.2 \
-                timm==1.0.22 \
-                beautifulsoup4==4.13.3 soupsieve==4.1.4 /tmp/src
-              sed -i 's/contains(actual, prereleases=False)/contains(actual, prereleases=True)/' \
-                "$T.tmp/vllm_tied_patch/plugin.py"
-              grep -q 'prereleases=True' "$T.tmp/vllm_tied_patch/plugin.py"
-              touch "$T.tmp/.ready" && mv "$T.tmp" "$T"
-              echo "[overlay] built $T"
-          volumeMounts:
-            - name: models
-              mountPath: /models
       containers:
         - name: vllm
-          image: intel/llm-scaler-vllm:1.5
+          image: vllm/vllm-openai-xpu:v0.35.0
           imagePullPolicy: IfNotPresent
           env:
             - name: REVISION
               value: b2df0e5fcedd292f502e92255d5d3db5b8070685
-            - name: OVERLAY
-              value: nemotron-parse-b2df0e5fcedd-v2
             - name: SERVED_NAME
               value: parse
             - name: HF_HOME
@@ -114,19 +72,25 @@ spec:
           command: ["/bin/bash", "-c"]
           args:
             - |
-              export PYTHONPATH="/models/pyenv/${OVERLAY}"
-              exec vllm serve "${HF_HOME}/hub/models--nvidia--Nemotron-3.5-Parse/snapshots/${REVISION}" \
+              SNAP="${HF_HOME}/hub/models--nvidia--Nemotron-3.5-Parse/snapshots/${REVISION}"
+              if [ ! -d "$SNAP" ]; then
+                hf download nvidia/Nemotron-3.5-Parse --revision "$REVISION" --quiet
+              fi
+              exec vllm serve "$SNAP" \
                 --served-model-name "${SERVED_NAME}" \
                 --host 0.0.0.0 --port 8080 \
                 --trust-remote-code \
                 --dtype bfloat16 \
-                --gpu-memory-utilization 0.20 \
-                --max-num-seqs 4 \
-                --enforce-eager
+                --chat-template "$SNAP/chat_template.jinja" \
+                --limit-mm-per-prompt '{"image": 1}' \
+                --gpu-memory-utilization 0.22 \
+                --max-model-len 12288 \
+                --max-num-batched-tokens 4096 \
+                --max-num-seqs 4
           ports:
             - name: http
               containerPort: 8080
-          # Warmup alone took ~145 s on the B50 (2026-12-08).
+          # ~80 s to ready on 0.35 (it was ~145 s on 0.26).
           startupProbe:
             httpGet:
               path: /health
