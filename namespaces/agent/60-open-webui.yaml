@@ -8,6 +8,9 @@
 #      no auth (dummy key). Plain chats with `auto` / `qwen` / `vision`.
 # RAG embeddings: vllm-embed (`embed`, Qwen3-VL-Embedding-8B, 4096-dim) through
 # the OpenAI embedding engine. Vector store = the default (Chroma) on the PVC.
+# Image generation/editing: ComfyUI (FLUX 3 Klein, Z-Image Turbo) on the Altra's
+# RTX 2000. Those settings live in the DB; see open-webui-images/ (not applied by
+# Flux) for the workflows, the prompt template and the script that writes them.
 #
 # IMPORTANT: Open WebUI persists most of these settings in its DB on FIRST boot
 # (ENABLE_PERSISTENT_CONFIG). Changing the env later does nothing; change it in
