@@ -4,13 +4,13 @@
 #
 #   embed  0.25  (~4.0 GB)  Nemotron-3.5-Embed-1B   2.97 GiB weights
 #   rerank 0.25  (~4.0 GB)  Nemotron-3.5-Rerank-1B  2.97 GiB weights
-#   parse  0.20  (~3.2 GB)  Nemotron-3.5-Parse      1.19 GiB weights
+#   parse  0.22  (~3.5 GB)  Nemotron-3.5-Parse      1.18 GiB weights
 #   ---------------------------------------------------------------
-#          0.70  (~11.1 GB of 15.9) -> ~4.8 GB left; Frigate measured ~0.55 GB
+#          0.72  (~11.4 GB of 15.9) -> ~4.5 GB left; Frigate measured ~0.55 GB
 #
 # There is NO VRAM isolation on the B50, so every model must cap itself with
 # --gpu-memory-utilization (a share of the whole card per process). Keep the sum
-# at or below 0.70 so Frigate's transcode headroom (>= 2 GB) is always free.
+# at or below 0.72 so Frigate's transcode headroom (>= 2 GB) is always free.
 # The Intel plugin runs sharedDevNum: 4 (Frigate + these three) and each pod
 # has a hard anti-affinity with vllm-vision, which already takes 0.75 of its card.
 #
@@ -24,11 +24,16 @@
 #   "query:" or "passage:" (chat /v1/embeddings with messages). Plain-string
 #   input has no system turn; prepend "query: " / "passage: " to the text instead.
 #
-# Runs on intel/llm-scaler-vllm 1.5 (vLLM 0.26.1, transformers 5.8) as is. The
-# card asks for vLLM 0.32 / transformers >= 5.16, but on this image the
-# checkpoint's Mistral3Model loads fine as vLLM's Mistral3 conditional-generation class with
-# --convert embed, images included (tested 2026-12-08). transformers 5.19 breaks
-# vLLM 0.26's Mistral3 import, so do NOT add the parse overlay here.
+#   /v2/embed with "input_type": "query" | "document" adds the prefix itself
+#   (all three forms give the same vector, tested on 0.35).
+#
+# Runtime: upstream vllm/vllm-openai-xpu (vLLM 0.35.0+xpu, transformers 5.23,
+# torch 2.15 xpu), the same image for all three retrieval pods. It loads the
+# checkpoint natively (no overrides) and takes the pooling setup from the
+# checkpoint's sentence-transformers config. Torch compile is on (no
+# --enforce-eager); startup is ~2 min. Tested 2026-12-08: query vs invoice /
+# manual / unrelated 0.547 / 0.345 / 0.064, receipt image 0.495 (same as the
+# earlier 0.26 run). Intel's llm-scaler-vllm topped out at 0.26 / 0.31-experimental.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,7 +63,7 @@ spec:
                   app: vllm-vision
       containers:
         - name: vllm
-          image: intel/llm-scaler-vllm:1.5
+          image: vllm/vllm-openai-xpu:v0.35.0
           imagePullPolicy: IfNotPresent
           env:
             - name: MODEL
@@ -77,16 +82,13 @@ spec:
               exec vllm serve "${MODEL}" --revision "${REVISION}" \
                 --served-model-name "${SERVED_NAME}" \
                 --host 0.0.0.0 --port 8080 \
-                --runner pooling --convert embed \
-                --hf-overrides '{"architectures": ["Mistral3ForConditionalGeneration"]}' \
-                --pooler-config '{"seq_pooling_type": "MEAN", "use_activation": true}' \
+                --runner pooling \
                 --dtype bfloat16 \
                 --gpu-memory-utilization 0.25 \
                 --max-model-len 8192 \
                 --max-num-batched-tokens 8192 \
                 --limit-mm-per-prompt '{"image": 1, "video": 0}' \
-                --chat-template-content-format openai \
-                --enforce-eager
+                --chat-template-content-format openai
           ports:
             - name: http
               containerPort: 8080
