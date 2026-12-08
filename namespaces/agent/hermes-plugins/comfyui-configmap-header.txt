@@ -1,0 +1,6 @@
+# GENERATED from hermes-plugins/comfyui_image/ (header: hermes-plugins/comfyui-configmap-header.txt).
+# Do not edit here. Regenerate after changing the source, from namespaces/agent/:
+#   kubectl create configmap hermes-comfyui-plugin -n agent --from-file=hermes-plugins/comfyui_image/ \
+#     --dry-run=client -o yaml | cat hermes-plugins/comfyui-configmap-header.txt - > 52-hermes-comfyui-plugin.yaml
+# The hermes container copies these files into $HERMES_HOME/plugins/comfyui_image at start,
+# so a change takes effect on the next pod restart.
