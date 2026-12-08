@@ -30,9 +30,12 @@ spec:
     nodeFeatureRule: true
     denyIDs: "0x9bc5"  # Exclude UHD 630 iGPU, only expose discrete GPUs
     # Overcommit each B50 so Frigate (light transcode only; detection is on the
-    # Corals) can share a card with a small vLLM model. No VRAM isolation:
-    # model pods must cap themselves via --gpu-memory-utilization.
-    sharedDevNum: 2
+    # Corals; measured ~0.55 GB VRAM) can share a card with vLLM models. One card
+    # runs vllm-vision; the other runs Frigate + the three-model retrieval stack
+    # (namespaces/llm/21-23), hence 4. No VRAM isolation: model pods must cap
+    # themselves via --gpu-memory-utilization, and anti-affinity keeps them off
+    # vllm-vision's card.
+    sharedDevNum: 4
 ---
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease

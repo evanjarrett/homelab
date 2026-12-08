@@ -13,9 +13,10 @@
 #                              needs transformers>=5.10.1 on the 1.5 image, #705)
 #     Qwen/Qwen3-VL-8B-Instruct (oldest/most proven on XPU)
 #
-# GPU sharing: the Intel plugin runs sharedDevNum: 2, so this pod and Frigate
-# can share a card. There is NO VRAM isolation -> --gpu-memory-utilization caps
-# vLLM at ~12GB, leaving Frigate's transcode headroom.
+# GPU sharing: the Intel plugin runs sharedDevNum: 4. This pod takes 0.75 of a
+# card; embed/rerank/parse (21-23) carry a hard anti-affinity with it, so they
+# land on the other B50 with Frigate. There is NO VRAM isolation ->
+# --gpu-memory-utilization caps vLLM at ~12GB, leaving Frigate's transcode headroom.
 #
 # B50 traps (intel/llm-scaler issues): --enforce-eager avoids torch.compile
 # SYCL JIT crashes (#392). Single card only, no TP.
