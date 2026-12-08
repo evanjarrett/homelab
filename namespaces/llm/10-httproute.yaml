@@ -65,6 +65,27 @@ spec:
       timeouts:
         request: 300s
 ---
+# ComfyUI (50-comfyui.yaml) on the RTX 2000 Ada: web UI + API, no auth
+# (internal-only *.j5t.io split-horizon DNS, like llama.j5t.io). The UI's live
+# progress uses a WebSocket (/ws), which the Gateway passes through.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: comfyui-tls-route
+  namespace: llm
+spec:
+  parentRefs:
+    - name: jarrett-net
+      namespace: gateway
+  hostnames:
+    - comfy.j5t.io
+  rules:
+    - backendRefs:
+        - name: comfyui
+          port: 8188
+      timeouts:
+        request: 600s
+---
 # Semantic router entry point (llm-gateway, 30-semantic-router.yaml) for LAN
 # clients such as Home Assistant: https://llm.j5t.io/v1 with model "auto".
 apiVersion: gateway.networking.k8s.io/v1
