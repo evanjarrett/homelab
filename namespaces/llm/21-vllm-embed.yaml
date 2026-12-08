@@ -1,20 +1,34 @@
-# POC: multimodal embeddings on the other Arc Pro B50, alongside Frigate.
+# Retrieval stack, part 1 of 3: multimodal embeddings on the Arc Pro B50 that
+# Frigate uses (the other B50 runs vllm-vision). Parts 2 and 3 are
+# 22-vllm-rerank.yaml and 23-vllm-parse.yaml. All three share that one card:
 #
-# Model: Qwen3-VL-Embedding-8B (Jan 2026), online FP8 -> 8.62GiB measured.
-#   At 65% / 8K batch / default video profiling, KV came out at -1.4GiB, so:
-#   75% of the card (Frigate keeps ~4GB), 4K tokens, images only, <=1.3MP.
-#   Text, images, screenshots, video in one vector space (MMEB-V2 77.9;
-#   text MMTEB 67.9 vs 70.6 for the text-only Qwen3-Embedding-8B). Listed by
-#   intel/llm-scaler for FP16/FP8/Int4. MRL: clients may truncate the 4096-dim
-#   output (e.g. 1024) to save index space; pick once, the index depends on it.
-#   Text-only alternative: Qwen/Qwen3-Embedding-4B (FP16 ~8GB).
+#   embed  0.25  (~4.0 GB)  Nemotron-3.5-Embed-1B   2.97 GiB weights
+#   rerank 0.25  (~4.0 GB)  Nemotron-3.5-Rerank-1B  2.97 GiB weights
+#   parse  0.20  (~3.2 GB)  Nemotron-3.5-Parse      1.19 GiB weights
+#   ---------------------------------------------------------------
+#          0.70  (~11.1 GB of 15.9) -> ~4.8 GB left; Frigate measured ~0.55 GB
 #
-# Indexes built on this are derived/rebuildable, so moving to the Altra later
-# only means re-embedding.
+# There is NO VRAM isolation on the B50, so every model must cap itself with
+# --gpu-memory-utilization (a share of the whole card per process). Keep the sum
+# at or below 0.70 so Frigate's transcode headroom (>= 2 GB) is always free.
+# The Intel plugin runs sharedDevNum: 4 (Frigate + these three) and each pod
+# has a hard anti-affinity with vllm-vision, which already takes 0.75 of its card.
 #
-# Placement: hard anti-affinity with vllm-vision -> never two models on one
-# B50 (their 75% --gpu-memory-utilization caps would sum past 100%). With
-# sharedDevNum: 2 each card then holds at most one model + Frigate.
+# Model: nvidia/Nemotron-3.5-Embed-1B-BF16 (Dec 2026, OpenMDW-1.1, commercial
+#   use OK). Replaced Qwen3-VL-Embedding-8B on 2026-12-08: ViDoRe v3 image+text
+#   58.82 vs 57.03 at an eighth of the VRAM (NVIDIA's numbers). 2048-dim, mean
+#   pooled, L2-normalised; MRL: clients may keep the first 1024/512 dims and
+#   re-normalise, so pick once, because the index depends on it. Text, images,
+#   or both per document; queries are text.
+#   Prefixes (the card's training format): the system message carries
+#   "query:" or "passage:" (chat /v1/embeddings with messages). Plain-string
+#   input has no system turn; prepend "query: " / "passage: " to the text instead.
+#
+# Runs on intel/llm-scaler-vllm 1.5 (vLLM 0.26.1, transformers 5.8) as is. The
+# card asks for vLLM 0.32 / transformers >= 5.16, but on this image the
+# checkpoint's Mistral3Model loads fine as vLLM's Mistral3 conditional-generation class with
+# --convert embed, images included (tested 2026-12-08). transformers 5.19 breaks
+# vLLM 0.26's Mistral3 import, so do NOT add the parse overlay here.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,6 +45,7 @@ spec:
     metadata:
       labels:
         app: vllm-embed
+        retrieval: nemotron
     spec:
       nodeSelector:
         intel.feature.node.kubernetes.io/gpu: "true"
@@ -47,7 +62,9 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: MODEL
-              value: Qwen/Qwen3-VL-Embedding-8B
+              value: nvidia/Nemotron-3.5-Embed-1B-BF16
+            - name: REVISION
+              value: ca306f290762413d93288ace2cb4dcdf2ab7635d
             - name: SERVED_NAME
               value: embed
             - name: HF_HOME
@@ -57,19 +74,19 @@ spec:
           command: ["/bin/bash", "-c"]
           args:
             - |
-              exec vllm serve "${MODEL}" \
+              exec vllm serve "${MODEL}" --revision "${REVISION}" \
                 --served-model-name "${SERVED_NAME}" \
                 --host 0.0.0.0 --port 8080 \
-                --runner pooling \
-                --quantization fp8 \
-                --gpu-memory-utilization 0.75 \
-                --max-model-len 4096 \
-                --max-num-batched-tokens 4096 \
+                --runner pooling --convert embed \
+                --hf-overrides '{"architectures": ["Mistral3ForConditionalGeneration"]}' \
+                --pooler-config '{"seq_pooling_type": "MEAN", "use_activation": true}' \
+                --dtype bfloat16 \
+                --gpu-memory-utilization 0.25 \
+                --max-model-len 8192 \
+                --max-num-batched-tokens 8192 \
                 --limit-mm-per-prompt '{"image": 1, "video": 0}' \
-                --mm-processor-kwargs '{"max_pixels": 1310720}' \
-                --no-enable-prefix-caching \
-                --enforce-eager \
-                --trust-remote-code
+                --chat-template-content-format openai \
+                --enforce-eager
           ports:
             - name: http
               containerPort: 8080
@@ -78,7 +95,7 @@ spec:
               path: /health
               port: http
             periodSeconds: 15
-            failureThreshold: 120       # first start downloads ~17GB to NFS
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
@@ -88,11 +105,11 @@ spec:
           resources:
             requests:
               cpu: "1"
-              memory: 16Gi
+              memory: 8Gi
               gpu.intel.com/xe: 1
             limits:
-              cpu: "6"
-              memory: 32Gi
+              cpu: "4"
+              memory: 16Gi
               gpu.intel.com/xe: 1
           volumeMounts:
             - name: models
@@ -106,7 +123,7 @@ spec:
         - name: shm
           emptyDir:
             medium: Memory
-            sizeLimit: 4Gi
+            sizeLimit: 2Gi
 ---
 apiVersion: v1
 kind: Service
