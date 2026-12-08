@@ -1,0 +1,12 @@
+# Hermes user plugin: the image_generate tool backed by the in-cluster ComfyUI
+# (namespaces/llm/50-comfyui.yaml, RTX 2000 Ada on the Altra). Installed into
+# $HERMES_HOME/plugins/comfyui_image/ by the hermes container's startup script (from ConfigMap
+# hermes-comfyui-plugin), enabled via plugins.enabled and selected by image_gen.provider: comfyui.
+name: comfyui_image
+label: ComfyUI (in-cluster)
+kind: backend
+version: 1.0.0
+description: >
+  image_generate backend for the homelab ComfyUI: FLUX 3 Image Klein (text-to-image and edits)
+  or Z-Image-Turbo (text-to-image), run through fixed API-format workflows.
+author: homelab
