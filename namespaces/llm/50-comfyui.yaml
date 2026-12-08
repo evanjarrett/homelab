@@ -1,0 +1,224 @@
+# ComfyUI image generation on the RTX 2000 Ada (16 GB) in the Altra (.164).
+#
+# Models (chosen 2026-12-08 for commercial use on a website; FLUX.2 klein 9B was
+# dropped because its Non-Commercial License forbids that):
+#   - FLUX 3 Image Klein (default): int8 model + Qwen3-VL-4B text encoder +
+#     FLUX.2 VAE, plus BFL's prompt upsampler (Qwen3.5-9B w4a8), which rewrites a
+#     short prompt into a full caption inside the same ComfyUI graph. FLUX
+#     Kommunity License: free commercial use of Outputs while gross annual
+#     revenue (with affiliates) is under US$5M; requires content filtering or
+#     review of Outputs (section 2.e). BFL's workflow: 16 steps, cfg 1,
+#     euler/simple, ModelSamplingFlux shift log(16).
+#   - Z-Image-Turbo (Apache 2.0, no strings): fallback. 8 steps, cfg 1,
+#     res_multistep/simple, ModelSamplingAuraFlow shift 3.
+# Measured at 1024x1024 (warm): FLUX 3 ~12.5 s, ~21.5 s with the upsampler;
+# Z-Image ~10 s. The card sits at its 70 W power cap while sampling.
+# The upsampler stays on this card rather than the B50 (vllm-vision, same
+# Qwen3.5-9B base): tested 2026-12-08, the B50 was no faster (~25 tok/s) and
+# followed prompts less closely.
+#
+# No arm64 CUDA ComfyUI image exists, so the install init container builds a venv
+# (CUDA 13 torch aarch64 wheels from download.pytorch.org) on the node-local cache
+# volume once per COMFYUI_VERSION; later starts skip it.
+#
+# Volume layout (comfyui-cache, longhorn-v2-local-cache):
+#   models/  filled from NFS (llama-models/comfyui/...) by model-cache-sync
+#   app/     ComfyUI source, custom nodes, venv, output, user data
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: comfyui-cache
+  namespace: llm
+  labels:
+    recurring-job.longhorn.io/source: enabled
+    recurring-job-group.longhorn.io/none: enabled
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: longhorn-v2-local-cache
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: comfyui-config
+  namespace: llm
+data:
+  install.sh: |
+    #!/bin/sh
+    set -eu
+    marker="/app/.installed-${COMFYUI_VERSION}-${GGUF_REV}"
+    if [ -f "$marker" ]; then echo "[install] $COMFYUI_VERSION ready"; exit 0; fi
+    rm -rf /app/ComfyUI /app/venv
+    fetch() { python3 -c 'import sys,urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' "$1" "$2"; }
+    cd /tmp
+    fetch "https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/${COMFYUI_VERSION}.tar.gz" comfy.tgz
+    mkdir -p /app/ComfyUI && tar -xzf comfy.tgz -C /app/ComfyUI --strip-components=1
+    fetch "https://github.com/city96/ComfyUI-GGUF/archive/${GGUF_REV}.tar.gz" gguf.tgz
+    mkdir -p /app/ComfyUI/custom_nodes/ComfyUI-GGUF
+    tar -xzf gguf.tgz -C /app/ComfyUI/custom_nodes/ComfyUI-GGUF --strip-components=1
+    python3 -m venv /app/venv
+    /app/venv/bin/pip install -q --upgrade pip
+    /app/venv/bin/pip install -q torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130
+    /app/venv/bin/pip install -q -r /app/ComfyUI/requirements.txt
+    /app/venv/bin/pip install -q -r /app/ComfyUI/custom_nodes/ComfyUI-GGUF/requirements.txt
+    rm -f /app/.installed-*
+    touch "$marker"
+    echo "[install] done"
+  extra_model_paths.yaml: |
+    cache:
+      base_path: /models/comfyui
+      diffusion_models: |
+        diffusion_models
+        unet
+      unet: diffusion_models
+      text_encoders: text_encoders
+      clip: text_encoders
+      vae: vae
+      loras: loras
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: comfyui
+  namespace: llm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: comfyui
+  template:
+    metadata:
+      labels:
+        app: comfyui
+    spec:
+      runtimeClassName: nvidia
+      nodeSelector:
+        feature.node.kubernetes.io/pci-0300_10de.present: "true"
+      initContainers:
+        # Weights: NFS (downloaded there first if missing) -> local cache.
+        - name: model-cache
+          image: alpine:latest
+          command: ["sh", "-c", "apk add --no-cache -q curl rsync && exec sh /scripts/sync.sh"]
+          env:
+            - name: MODEL_FILES
+              value: |
+                comfyui/vae/flux2-vae.safetensors https://huggingface.co/Comfy-Org/Flux-2-Klein-9B/resolve/main/split_files/vae/flux2-vae.safetensors
+                # FLUX 3 Image Klein (FLUX Kommunity License; uses flux2-vae above).
+                # ml-resources mirrors the gated black-forest-labs/flux-3-image-klein-comfy;
+                # LFS sha256 of these files matched BFL's on 2026-12-08.
+                comfyui/diffusion_models/flux3-image-klein-int8-convrot.safetensors https://huggingface.co/ml-resources/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-int8-convrot.safetensors
+                comfyui/text_encoders/qwen3vl_4b_int8_convrot.safetensors https://huggingface.co/ml-resources/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3vl_4b_int8_convrot.safetensors
+                comfyui/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors https://huggingface.co/ml-resources/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3.5_9b_flux3_prompt_upsampler_w4a8.safetensors
+                # Z-Image-Turbo (Apache 2.0)
+                comfyui/diffusion_models/z_image_turbo_int8_convrot.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors
+                comfyui/text_encoders/qwen_3_4b_fp8_mixed.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors
+                comfyui/vae/zimage_ae.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors
+          volumeMounts:
+            - name: models
+              mountPath: /nfs
+            - name: cache
+              mountPath: /models
+              subPath: models
+            - name: model-cache-sync
+              mountPath: /scripts
+              readOnly: true
+        - name: install
+          image: docker.io/library/python:3.12-slim-bookworm
+          command: ["sh", "/config/install.sh"]
+          env:
+            - name: COMFYUI_VERSION
+              value: v0.47.0
+            - name: GGUF_REV
+              value: 6ea2651e7df66d7585f6ffee804b20e92fb38b8a
+          volumeMounts:
+            - name: cache
+              mountPath: /app
+              subPath: app
+            - name: config
+              mountPath: /config
+              readOnly: true
+      containers:
+        - name: comfyui
+          # Full image, not slim: Triton (used by torch kernels) compiles a
+          # CUDA helper at runtime and needs gcc + Python headers. Same
+          # /usr/local/bin/python3.12 as the install image, so the venv works.
+          image: docker.io/library/python:3.12-bookworm
+          workingDir: /app/ComfyUI
+          command:
+            - sh
+            - -c
+            - mkdir -p /app/user /app/output && exec /app/venv/bin/python main.py "$@"
+            - comfyui
+            - --listen=0.0.0.0
+            - --port=8188
+            - --extra-model-paths-config=/config/extra_model_paths.yaml
+            - --output-directory=/app/output
+            - --user-directory=/app/user
+          ports:
+            - containerPort: 8188
+              name: http
+          startupProbe:
+            httpGet:
+              path: /system_stats
+              port: 8188
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /system_stats
+              port: 8188
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "4"
+              memory: 16Gi
+            limits:
+              memory: 48Gi
+              nvidia.com/gpu: 1
+          volumeMounts:
+            - name: cache
+              mountPath: /models
+              subPath: models
+              readOnly: true
+            - name: cache
+              mountPath: /app
+              subPath: app
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: llama-models   # NFS: source of truth for the cache
+        - name: cache
+          persistentVolumeClaim:
+            claimName: comfyui-cache
+        - name: model-cache-sync
+          configMap:
+            name: model-cache-sync
+        - name: config
+          configMap:
+            name: comfyui-config
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: comfyui
+  namespace: llm
+spec:
+  selector:
+    app: comfyui
+  ports:
+    - name: http
+      port: 8188
+      targetPort: 8188

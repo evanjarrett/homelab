@@ -1,0 +1,7 @@
+# Runtime handler registered by the Talos nvidia-container-toolkit extension.
+# Pods using an NVIDIA GPU set runtimeClassName: nvidia.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+handler: nvidia
