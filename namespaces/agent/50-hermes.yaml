@@ -63,9 +63,10 @@
 #   Note: $HERMES_HOME/.env is loaded with override=True, so a value written there
 #   by `hermes config set` wins over the pod env.
 #
-# User plugins: ConfigMap hermes-fastmail-plugin (51-hermes-fastmail-plugin.yaml,
-# generated from hermes-plugins/fastmail_jmap/) is mounted read-only and copied into
-# $HERMES_HOME/plugins/fastmail_jmap on every start (a uid-10000-owned copy, replacing the
+# User plugins: ConfigMaps hermes-fastmail-plugin (51-hermes-fastmail-plugin.yaml, from
+# hermes-plugins/fastmail_jmap/) and hermes-comfyui-plugin (52-hermes-comfyui-plugin.yaml, from
+# hermes-plugins/comfyui_image/) are mounted read-only under /etc/hermes-plugins/<name> and copied
+# into $HERMES_HOME/plugins/<name> on every start (a uid-10000-owned copy, replacing the
 # previous one). Hermes loads non-bundled plugins only when listed in plugins.enabled (seed).
 #
 # kubectl: the image has none. The init container drops a checksum-verified
@@ -170,6 +171,15 @@ data:
     plugins:
       enabled:
         - fastmail_jmap
+        - comfyui_image
+    # image_generate -> the in-cluster ComfyUI (plugin comfyui_image, ../llm/50-comfyui.yaml):
+    # FLUX 3 Image Klein for text-to-image and edits; model: z-image-turbo for faster
+    # text-to-image. Images land in $HERMES_HOME/cache/generated/images and the API server
+    # inlines them into the reply (Open WebUI shows them under jett).
+    image_gen:
+      provider: comfyui
+      comfyui:
+        model: flux3-klein
     # Below: live edits pulled back from config.yaml (Hermes wrote these).
     telemetry:
       shared_metrics:
@@ -390,6 +400,9 @@ spec:
             - name: plugin-fastmail
               mountPath: /etc/hermes-plugins/fastmail_jmap
               readOnly: true
+            - name: plugin-comfyui
+              mountPath: /etc/hermes-plugins/comfyui_image
+              readOnly: true
             # s6/XDG runtime dirs the stage2 hook expects to create.
             - name: tmp
               mountPath: /tmp
@@ -468,6 +481,9 @@ spec:
         - name: plugin-fastmail
           configMap:
             name: hermes-fastmail-plugin
+        - name: plugin-comfyui
+          configMap:
+            name: hermes-comfyui-plugin
         - name: tmp
           emptyDir:
             sizeLimit: 2Gi
