@@ -158,6 +158,12 @@ spec:
             - --extra-model-paths-config=/config/extra_model_paths.yaml
             - --output-directory=/app/output
             - --user-directory=/app/user
+            # Phone-friendly UI load (was 28.9 MB uncompressed, 463 requests):
+            # --offline drops the paid partner/API nodes (shrinks /object_info) and
+            # blocks the frontend's calls to cloud.comfy.org and Sentry via CSP;
+            # gzip covers JSON responses (/object_info, template index), not JS.
+            - --offline
+            - --enable-compress-response-body
           ports:
             - containerPort: 8188
               name: http
