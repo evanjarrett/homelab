@@ -14,3 +14,11 @@ Applied 2026-12-08 (backup: `data/webui.db.bak-20261208-before-imagegen` on the 
 
 Changing a workflow: edit the file, rerun `apply.py` (see its docstring), restart Open WebUI. Node ids
 must keep matching the node mappings in `apply.py`.
+
+## qwen system prompt (`model_overrides.py`)
+
+With Open WebUI's ~40 native builtin tools offered, qwen often answered "make an image of..." with
+an invented description and never called `generate_image`: 3 tool calls in 10 test turns. A
+one-paragraph system prompt on a `qwen` model override fixed it: 10 of 10. `model_overrides.py`
+writes that override (applied 2026-12-08, backup `data/webui.db.bak-20261208-142747-models`). It
+is also visible and editable in Admin > Models > qwen.
