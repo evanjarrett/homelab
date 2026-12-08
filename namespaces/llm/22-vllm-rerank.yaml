@@ -1,0 +1,134 @@
+# Retrieval stack, part 2 of 3: reranker on the shared Frigate B50 (budget and
+# placement rules in 21-vllm-embed.yaml).
+#
+# Model: nvidia/Nemotron-3.5-Rerank-1B-BF16 (Dec 2026, OpenMDW-1.1, commercial
+#   use OK), distilled from Rerank-8B. Beat Qwen3-VL-Reranker-2B on every
+#   NVIDIA-reported column (ViDoRe v3 image+text 64.79 vs 60.58). One query
+#   (text) and one document (text and/or one image) per call. Head = mean-pooled
+#   hidden state -> one linear logit. The score is a raw logit, NOT a
+#   probability: values sit close together (around -3.4 to -3.9); use them only
+#   to order candidates.
+#
+# API: POST /classify with
+#   {"model": "rerank", "add_special_tokens": false, "use_activation": false,
+#    "messages": [{"role": "query", "content": "..."},
+#                 {"role": "document", "content": "..." | [{"type": "image_url", ...}]}]}
+#   -> data[0].probs[0]. The card says /score and /rerank can mishandle this
+#   checkpoint's image placeholders, so use /classify.
+#
+# Verified 2026-12-08 on intel/llm-scaler-vllm 1.5 (vLLM 0.26.1, transformers
+# 5.8): scores match NVIDIA's reference model.py to 3 decimals (-3.459 / -3.699
+# / -3.864 vs -3.461 / -3.697 / -3.863). The checkpoint's custom class loads as
+# Mistral3ForConditionalGeneration + --convert classify (num_labels 1); vLLM maps
+# language_model.score.weight onto its head. Plain transformers 5.8 does NOT
+# (it leaves score.weight randomly initialised), so never use it as a reference.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-rerank
+  namespace: llm
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vllm-rerank
+  template:
+    metadata:
+      labels:
+        app: vllm-rerank
+        retrieval: nemotron
+    spec:
+      nodeSelector:
+        intel.feature.node.kubernetes.io/gpu: "true"
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app: vllm-vision
+      containers:
+        - name: vllm
+          image: intel/llm-scaler-vllm:1.5
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MODEL
+              value: nvidia/Nemotron-3.5-Rerank-1B-BF16
+            - name: REVISION
+              value: 3beced21c39e9b7749480654af0a73fa9b343d4d
+            - name: SERVED_NAME
+              value: rerank
+            - name: HF_HOME
+              value: /models/hf
+            - name: VLLM_WORKER_MULTIPROC_METHOD
+              value: spawn
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              TEMPLATE="${HF_HOME}/hub/models--nvidia--Nemotron-3.5-Rerank-1B-BF16/snapshots/${REVISION}/chat_template.jinja"
+              exec vllm serve "${MODEL}" --revision "${REVISION}" \
+                --served-model-name "${SERVED_NAME}" \
+                --host 0.0.0.0 --port 8080 \
+                --runner pooling --convert classify \
+                --hf-overrides '{"architectures": ["Mistral3ForConditionalGeneration"], "num_labels": 1}' \
+                --pooler-config '{"seq_pooling_type": "MEAN", "use_activation": false}' \
+                --chat-template "${TEMPLATE}" \
+                --chat-template-content-format openai \
+                --dtype bfloat16 \
+                --gpu-memory-utilization 0.25 \
+                --max-model-len 8192 \
+                --max-num-batched-tokens 8192 \
+                --limit-mm-per-prompt '{"image": 1, "video": 0}' \
+                --enforce-eager
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "1"
+              memory: 8Gi
+              gpu.intel.com/xe: 1
+            limits:
+              cpu: "4"
+              memory: 16Gi
+              gpu.intel.com/xe: 1
+          volumeMounts:
+            - name: models
+              mountPath: /models
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: llama-models
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-rerank
+  namespace: llm
+spec:
+  selector:
+    app: vllm-rerank
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
