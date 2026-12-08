@@ -1,0 +1,45 @@
+# NVIDIA device plugin: advertises nvidia.com/gpu on nodes with an NVIDIA card
+# (today the RTX 2000 Ada in the Altra, .164).
+#
+# Talos provides the driver and container toolkit as system extensions
+# (nvidia-open-gpu-kernel-modules-production, nvidia-container-toolkit-production)
+# plus machine.kernel.modules nvidia/nvidia_uvm/nvidia_drm/nvidia_modeset, so the
+# full GPU Operator isn't needed. Bump both extensions on every Talos upgrade.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: nvidia-device-plugin-helmrelease
+  namespace: kube-system
+spec:
+  releaseName: nvidia-device-plugin
+  interval: 2h
+  chart:
+    spec:
+      chart: nvidia-device-plugin
+      version: 0.20.2
+      sourceRef:
+        kind: HelmRepository
+        name: nvidia-device-plugin-helmrepo
+        namespace: flux-system
+  maxHistory: 3
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    cleanupOnFail: true
+    remediation:
+      retries: 3
+  uninstall:
+    keepHistory: false
+  values:
+    runtimeClassName: nvidia
+    # The chart's default affinity wants feature.node.kubernetes.io/pci-10de.present;
+    # this cluster's NFD labels PCI devices by class too (pci-0300_10de).
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: feature.node.kubernetes.io/pci-0300_10de.present
+                  operator: In
+                  values: ["true"]
