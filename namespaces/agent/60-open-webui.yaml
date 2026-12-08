@@ -6,8 +6,12 @@
 #      (API_SERVER_MODEL_NAME in 50-hermes.yaml): the agent, with tools + memory.
 #   1  Semantic router    http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
 #      no auth (dummy key). Plain chats with `auto` / `qwen` / `vision`.
-# RAG embeddings: vllm-embed (`embed`, Qwen3-VL-Embedding-8B, 4096-dim) through
-# the OpenAI embedding engine. Vector store = the default (Chroma) on the PVC.
+# RAG embeddings: vllm-embed (`embed`, Nemotron-3.5-Embed-1B, 2048-dim, since
+# 2026-12-08) through the OpenAI embedding engine. The model needs "query: " /
+# "passage: " prefixes (without them relevant and unrelated text score alike);
+# Open WebUI prepends them via RAG_EMBEDDING_{QUERY,CONTENT}_PREFIX. Vector store =
+# the default (Chroma) on the PVC; it was empty at the switch, so nothing to
+# re-index. Changing the embedder later means re-uploading/re-indexing.
 # Image generation/editing: ComfyUI (FLUX 3 Klein, Z-Image Turbo) on the Altra's
 # RTX 2000. Those settings live in the DB; see open-webui-images/ (not applied by
 # Flux) for the workflows, the prompt template and the script that writes them.
@@ -174,6 +178,12 @@ spec:
               value: embed
             - name: RAG_EMBEDDING_BATCH_SIZE
               value: "16"
+            # Plain env, not persisted in the DB. The trailing space is part of
+            # the prefix (same vectors as the card's system-message format).
+            - name: RAG_EMBEDDING_QUERY_PREFIX
+              value: "query: "
+            - name: RAG_EMBEDDING_CONTENT_PREFIX
+              value: "passage: "
             # --- no outbound telemetry / update checks ---
             - name: SCARF_NO_ANALYTICS
               value: "true"
