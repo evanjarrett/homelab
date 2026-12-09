@@ -9,7 +9,13 @@
 #          0.72  (~11.4 GB of 15.9) -> ~4.5 GB left; Frigate measured ~0.55 GB
 #
 # There is NO VRAM isolation on the B50, so every model must cap itself with
-# --gpu-memory-utilization (a share of the whole card per process). Keep the sum
+# --gpu-memory-utilization (a share of the whole card per process).
+# For embed and rerank that flag does NOT cap memory: they are pooling models
+# with no KV cache, and their peak is weights + activations for the biggest
+# batch (--max-num-batched-tokens). At 8192 both grew to ~5.0 GB under a mixed
+# load test (2026-12-08) and the card had only ~1.9 GB free. Hence 4096 for
+# both context and batch (a page image is ~1.3K tokens, a page of text ~700;
+# longer inputs need chunking or truncate_prompt_tokens). Keep the sum
 # at or below 0.72 so Frigate's transcode headroom (>= 2 GB) is always free.
 # The Intel plugin runs sharedDevNum: 4 (Frigate + these three) and each pod
 # has a hard anti-affinity with vllm-vision, which already takes 0.75 of its card.
@@ -85,8 +91,8 @@ spec:
                 --runner pooling \
                 --dtype bfloat16 \
                 --gpu-memory-utilization 0.25 \
-                --max-model-len 8192 \
-                --max-num-batched-tokens 8192 \
+                --max-model-len 4096 \
+                --max-num-batched-tokens 4096 \
                 --limit-mm-per-prompt '{"image": 1, "video": 0}' \
                 --chat-template-content-format openai
           ports:
