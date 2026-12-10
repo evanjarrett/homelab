@@ -168,10 +168,19 @@ data:
     # offered on demand via tool_search.
     platform_toolsets:
       fastmail: [web, vision, skills, todo, memory, session_search, clarify, cronjob]
+    # The rest of `enabled` and `_default_plugins_installed` (below) are Hermes's own
+    # default-plugins pass (v1.0.0: google = Gemini provider, moved out of core; idle with
+    # no key/sign-in). Keep them: Hermes records what it installed and never re-adds a
+    # default plugin that left `enabled`, so dropping one here would turn it off for good.
     plugins:
       enabled:
-        - fastmail_jmap
         - comfyui_image
+        - fastmail_jmap
+        - google
+        - hermes-mobile-app-connector
+        - qqbot
+        - weixin
+      disabled: []
     # image_generate -> the in-cluster ComfyUI (plugin comfyui_image, ../llm/50-comfyui.yaml):
     # FLUX 3 Image Klein for text-to-image and edits; model: z-image-turbo for faster
     # text-to-image. Images land in $HERMES_HOME/cache/generated/images and the API server
@@ -186,7 +195,7 @@ data:
         enabled: false
         send: false
         offer_version: 2
-    _config_version: 56
+    _config_version: 57
     mcp_servers:
       fastmail:
         url: https://api.fastmail.com/mcp
@@ -196,6 +205,11 @@ data:
     display:
       sections:
         tools: expanded
+    _default_plugins_installed:
+      - google
+      - hermes-mobile-app-connector
+      - qqbot
+      - weixin
 ---
 apiVersion: apps/v1
 kind: Deployment
