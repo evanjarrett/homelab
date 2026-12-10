@@ -64,7 +64,7 @@ spec:
         kind: HelmRepository
         name: prometheus-community-helmrepo
         namespace: flux-system
-      version: 9.1.1
+      version: 9.2.0
   interval: 2h
   install:
     crds: Create
