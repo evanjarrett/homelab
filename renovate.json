@@ -55,6 +55,12 @@
       "allowedVersions": "!/^v?0\\.4\\.5\\d{3}$/"
     },
     {
+      "description": "ComfyUI's venv lives on the cache volume and is built once per install marker against the image's Python. A Python minor bump leaves the venv on an empty site-packages (crash loop 2026-12-10), and torch cu130 wheels lag new Pythons. Keep both ComfyUI images on 3.12; move them by hand together with a COMFYUI_VERSION bump so the venv rebuilds.",
+      "matchFileNames": ["namespaces/llm/50-comfyui.yaml"],
+      "matchPackageNames": ["docker.io/library/python"],
+      "allowedVersions": "/^3\\.12-/"
+    },
+    {
       "description": "Private, self-built images on atcr.io (no Renovate creds; custom tag schemes) — don't track. Only versioned tags trigger lookups; :latest images (e.g. git-summarizer) never complained because Renovate skips them.",
       "matchPackageNames": ["atcr.io/**"],
       "enabled": false
