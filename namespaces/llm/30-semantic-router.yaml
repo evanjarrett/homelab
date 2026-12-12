@@ -5,6 +5,7 @@
 #                 +-- x-selected-model: qwen   -> main LLM (Radiance on the Strix)
 #                 +-- x-selected-model: vision -> vllm-vision  (B50, vLLM)
 #                 +-- x-selected-model: claude -> privacy-gate (40-privacy-gate.yaml)
+#                 +-- x-selected-model: parse  -> vllm-parse (B50, Nemotron Parse)
 #                 +-- no header (router down/slow; failure_mode_allow) -> main LLM
 #
 # `auto` decisions (priority): image AND <=24K tokens -> vision (1000); escalate
@@ -42,7 +43,19 @@
 # Endpoint: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1 in-cluster,
 # https://llm.j5t.io/v1 on the LAN (route in 10-httproute.yaml).
 # Clients send model "auto" (or "vllm-sr/auto") to be routed; a request naming a
-# configured model ("qwen", "vision") goes straight to it.
+# configured model ("qwen", "vision", "parse") goes straight to it.
+#
+# Nemotron retrieval on the same endpoint (21-23-vllm-*.yaml):
+#   - parse: chat completions with model "parse"; a router model like the others
+#     (never picked by `auto`).
+#   - embed (/v1/embeddings, model "embed") and rerank (/v1/rerank, /rerank,
+#     /v2/rerank, /score, model "rerank"): the router only serves chat
+#     completions, responses and models, and answers 404 to any other path from
+#     ext_proc. These paths go straight to the backends through the
+#     llm-gateway-direct HTTPRoute, and the semantic-router-bypass EnvoyFilter
+#     turns ext_proc off on its routes. Istio names them
+#     <namespace>.<HTTPRoute>.<rule index>, so keep the rule order in step with
+#     that filter. Embed needs "query: " / "passage: " prefixes from the client.
 #
 # Router config is the chart's canonical document (configOverride). Bump
 # configMap.applyValuesRevision when changing it, or Helm keeps the live
@@ -91,6 +104,20 @@ spec:
                 path: /spec/strategy
                 value:
                   type: Recreate
+  # The chart has no strategy value, and RollingUpdate deadlocks on the RWO
+  # Longhorn PVC (the new pod waits on a Multi-Attach error for the old pod's
+  # volume until the Helm upgrade times out).
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: semantic-router
+            patch: |
+              - op: add
+                path: /spec/strategy
+                value:
+                  type: Recreate
   values:
     # Istio's Envoy calls the router over ext_proc. The chart's default,
     # standalone, has the router serve HTTP itself; config.listeners is unused
@@ -116,7 +143,7 @@ spec:
         # needs only part of it. Tune down once measured.
         memory: 8Gi
     configMap:
-      applyValuesRevision: '8'
+      applyValuesRevision: '9'
     configOverride:
       global:
         model_catalog:
@@ -179,6 +206,21 @@ spec:
             provider_model_id: claude
             context_window_size: 1000000
             description: 'Escalation target behind the privacy gate (shadow: served by qwen).'
+          - api_format: openai
+            backend_refs:
+              - endpoint: vllm-parse.llm.svc.cluster.local:8080
+                name: vllm-parse
+                protocol: http
+                provider: vllm
+                weight: 1
+            name: parse
+            provider_model_id: parse
+            capabilities:
+              - vision
+              - image_understanding
+            context_window_size: 12288
+            description: Nemotron Parse on an Arc Pro B50 (vLLM); one page image in, markdown out. Name it explicitly.
+            modalities: {input: [text, image], output: [text]}
       recipes:
         - name: default
           decisions:
@@ -422,6 +464,19 @@ spec:
         name: x-selected-model
         value: claude
   - backendRefs:
+    - name: vllm-parse
+      port: 8080
+    timeouts:
+      request: 600s
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+      headers:
+      - type: Exact
+        name: x-selected-model
+        value: parse
+  - backendRefs:
     - name: llama-server
       port: 8080
     timeouts:
@@ -430,3 +485,88 @@ spec:
     - path:
         type: PathPrefix
         value: /
+---
+# Embed and rerank: no router (see header). Rule 0 -> llm.llm-gateway-direct.0,
+# rule 1 -> llm.llm-gateway-direct.1 in Envoy; semantic-router-bypass matches
+# those names.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: llm-gateway-direct
+  namespace: llm
+spec:
+  parentRefs:
+  - name: llm-gateway
+  rules:
+  - backendRefs:
+    - name: vllm-embed
+      port: 8080
+    timeouts:
+      request: 300s
+    matches:
+    - path:
+        type: Exact
+        value: /v1/embeddings
+    - path:
+        type: Exact
+        value: /v2/embed
+  - backendRefs:
+    - name: vllm-rerank
+      port: 8080
+    timeouts:
+      request: 300s
+    matches:
+    - path:
+        type: Exact
+        value: /v1/rerank
+    - path:
+        type: Exact
+        value: /v2/rerank
+    - path:
+        type: Exact
+        value: /rerank
+    - path:
+        type: Exact
+        value: /v1/score
+    - path:
+        type: Exact
+        value: /score
+---
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: semantic-router-bypass
+  namespace: llm
+spec:
+  workloadSelector:
+    labels:
+      gateway.networking.k8s.io/gateway-name: llm-gateway
+  configPatches:
+  - applyTo: HTTP_ROUTE
+    match:
+      context: GATEWAY
+      routeConfiguration:
+        vhost:
+          route:
+            name: llm.llm-gateway-direct.0
+    patch:
+      operation: MERGE
+      value:
+        typed_per_filter_config:
+          envoy.filters.http.ext_proc:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute
+            disabled: true
+  - applyTo: HTTP_ROUTE
+    match:
+      context: GATEWAY
+      routeConfiguration:
+        vhost:
+          route:
+            name: llm.llm-gateway-direct.1
+    patch:
+      operation: MERGE
+      value:
+        typed_per_filter_config:
+          envoy.filters.http.ext_proc:
+            '@type': type.googleapis.com/envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute
+            disabled: true
