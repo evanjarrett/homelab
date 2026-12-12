@@ -96,7 +96,7 @@ spec:
                 radiance/qwen4-35b-a3b-iq8r-df2.rad https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iq8r-rtn/resolve/7e3f4bfd8a54687af4be6066ee30508b51b7e84b/qwen4-35b-a3b-iq8r-df2.rad
                 qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf
                 qwen4/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf
-                qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
+                qwen4/mtp-1207/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
           volumeMounts:
             - name: models
               mountPath: /nfs
