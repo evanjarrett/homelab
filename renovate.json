@@ -61,6 +61,12 @@
       "allowedVersions": "/^3\\.12-/"
     },
     {
+      "description": "The semantic-router chart is built for one router release: chart 0.5.0 passes flags and env the v0.4.0 image doesn't understand, and changes gateway.mode and image.repository defaults. Bump chart and image together, by hand, so never automerge.",
+      "matchPackageNames": ["semantic-router", "ghcr.io/vllm-project/semantic-router/**"],
+      "groupName": "vLLM Semantic Router",
+      "automerge": false
+    },
+    {
       "description": "Private, self-built images on atcr.io (no Renovate creds; custom tag schemes) — don't track. Only versioned tags trigger lookups; :latest images (e.g. git-summarizer) never complained because Renovate skips them.",
       "matchPackageNames": ["atcr.io/**"],
       "enabled": false
