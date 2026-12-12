@@ -173,7 +173,7 @@ spec:
             matchExpressions:
               - key: app
                 operator: In
-                values: [llama-server, radiance, vllm-vision, vllm-embed, privacy-gate]
+                values: [llama-server, radiance, vllm-vision, vllm-embed, vllm-rerank, vllm-parse, privacy-gate]
       ports:
         - protocol: TCP
           port: 8080
@@ -188,7 +188,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [llama-server, radiance, vllm-vision, vllm-embed, privacy-gate]
+        values: [llama-server, radiance, vllm-vision, vllm-embed, vllm-rerank, vllm-parse, privacy-gate]
   policyTypes:
     - Ingress
   ingress:
