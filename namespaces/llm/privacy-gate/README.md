@@ -7,7 +7,7 @@ have done.
 
 ```
 client -> llm-gateway (Envoy) --ext_proc--> semantic-router
-             | x-vsr-selected-model: claude   (keywords / >=128K tokens / complexity hard)
+             | x-vsr-route-model: claude   (keywords / >=128K tokens / complexity hard)
              v
         privacy-gate :8080
              | sensitive or error  -> llama-server (model qwen4-35b-a3b)  x-privacy-gate: local; reason=...
