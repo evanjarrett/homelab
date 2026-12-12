@@ -29,8 +29,12 @@
 #     v0.5 complexity is a Vela 3 decision model (deployment primary:
 #     vllm-sr/vela3-fast, 0.38B encoder, CPU) answering easy/medium/hard; the
 #     v0.3 example banks + threshold over Vela 1.0 embeddings are gone (v0.3
-#     tuning: 64-token cap -> 0.8s). Vela 3 latency/accuracy on our traffic:
-#     still to be measured and tuned.
+#     tuning: 64-token cap -> 0.8s). Measured 2026-12-12 on the Altra with
+#     torch at 96 threads: right labels (easy 0.95/0.80, hard 0.70) but
+#     7-16s, so every call hit the default 1s signal timeout and routed
+#     nothing; OMP_NUM_THREADS=4 (extraEnv) is the fix, timeout_ms 2000 the
+#     headroom. Decision models never truncate input (validator), so there is
+#     no token cap.
 #   - long messages are never judged hard/easy: claude-hard and
 #     vision-fastlane also require the keyword rule short_message (latest
 #     message <=1500 words, a regex count). Without it a 22K-token
@@ -114,6 +118,12 @@ spec:
     # in extproc mode.
     gateway:
       mode: extproc
+    # torch sizes its thread pool from the node (96 cores on the Altra), not
+    # the 4-CPU limit: 96 threads under a 4-core quota made Vela 3 7-16s per
+    # message (matmul 228ms vs 4ms at 4 threads). Keep equal to limits.cpu.
+    extraEnv:
+      - name: OMP_NUM_THREADS
+        value: '4'
     image:
       # Default repository vllm-sr (same digests as extproc for v0.5.0).
       tag: v0.5.0
@@ -133,7 +143,7 @@ spec:
         # needs only part of it. Tune down once measured.
         memory: 8Gi
     configMap:
-      applyValuesRevision: '10'
+      applyValuesRevision: '11'
     configOverride:
       global:
         model_catalog:
@@ -299,6 +309,7 @@ spec:
               - description: Easy vs hard household / homelab requests (latest user message).
                 name: difficulty
                 deployment: primary
+                timeout_ms: 2000
             context:
               - description: Fits the B50 vision model's 32K window with room to answer.
                 max_tokens: 24K
