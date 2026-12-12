@@ -104,20 +104,6 @@ spec:
                 path: /spec/strategy
                 value:
                   type: Recreate
-  # The chart has no strategy value, and RollingUpdate deadlocks on the RWO
-  # Longhorn PVC (the new pod waits on a Multi-Attach error for the old pod's
-  # volume until the Helm upgrade times out).
-  postRenderers:
-    - kustomize:
-        patches:
-          - target:
-              kind: Deployment
-              name: semantic-router
-            patch: |
-              - op: add
-                path: /spec/strategy
-                value:
-                  type: Recreate
   values:
     # Istio's Envoy calls the router over ext_proc. The chart's default,
     # standalone, has the router serve HTTP itself; config.listeners is unused
