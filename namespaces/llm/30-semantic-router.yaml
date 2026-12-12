@@ -2,10 +2,10 @@
 #
 #   client -> llm-gateway (Istio Gateway, Envoy) --ext_proc--> semantic-router
 #                 |  router classifies the request and sets x-selected-model
-#                 +-- x-selected-model: qwen   -> llama-server (Strix, llama.cpp)
+#                 +-- x-selected-model: qwen   -> main LLM (Radiance on the Strix)
 #                 +-- x-selected-model: vision -> vllm-vision  (B50, vLLM)
 #                 +-- x-selected-model: claude -> privacy-gate (40-privacy-gate.yaml)
-#                 +-- no header (router down/slow; failure_mode_allow) -> llama-server
+#                 +-- no header (router down/slow; failure_mode_allow) -> main LLM
 #
 # `auto` decisions (priority): image AND <=24K tokens -> vision (1000); escalate
 # keywords -> claude (700); >=128K tokens -> claude (600); complexity hard ->
@@ -18,28 +18,26 @@
 # qwen's 1M window), so agent turns should arrive here text-only; see
 # namespaces/agent/50-hermes.yaml (agent.image_input_mode: text + auxiliary.vision).
 # `claude` is the privacy gate in SHADOW mode: it re-checks the whole
-# conversation for personal data and, today, always answers from llama-server
+# conversation for personal data and, today, always answers from the main LLM
 # (response header x-privacy-gate says what it would have done). No router-side
 # PII signal: the gate does PII.
 #
 # Bounded classifiers (the reverted 29e926b ran PII over the full history and
 # stalled 22K-token prompts past the 300s ext_proc timeout):
-#   - complexity and keywords see only the LATEST user message; complexity
-#     embeds the router's representative sample of it (head/middle/tail,
-#     ~440 tokens; embedding_config.full_context: false), which the embedding
-#     deployment then truncates to its first 64 tokens (input.max_tokens: 64,
-#     overflow: truncate). Cost is the CPU forward pass over those tokens
-#     (routing preview, 4 CPU limit, ~2.2 cores busy, never throttled): cap
-#     128 -> 1.4s, 64 -> 0.8s, 16 -> 0.35s for any message over the cap;
-#     ~0.25s for a 25-token message. More CPU does not help.
-#   - long messages are never judged: the difficulty composer requires the
-#     structure signal short_message (latest message <=1500 words, a regex
-#     count, ~16ms on 22K tokens). Without it a 22K-token "summarise this" was
-#     scored hard from its opening line. The score is still computed (v0.4.0
-#     has no conditional signal evaluation), only the match is suppressed, so
-#     long messages fall through to default-route.
+#   - complexity and keywords see only the LATEST user message. Since router
+#     v0.5 complexity is a Vela 3 decision model (deployment primary:
+#     vllm-sr/vela3-fast, 0.38B encoder, CPU) answering easy/medium/hard; the
+#     v0.3 example banks + threshold over Vela 1.0 embeddings are gone (v0.3
+#     tuning: 64-token cap -> 0.8s). Vela 3 latency/accuracy on our traffic:
+#     still to be measured and tuned.
+#   - long messages are never judged hard/easy: claude-hard and
+#     vision-fastlane also require the keyword rule short_message (latest
+#     message <=1500 words, a regex count). Without it a 22K-token
+#     "summarise this" was scored hard from its opening line. The v0.5
+#     migration (router -validate-config -migrate-config) silently dropped the
+#     old composer gate; it is re-added on the decisions by hand.
 #   - context signals only count tokens (no model).
-#   - ext_proc message_timeout 15s: any stall falls through to llama-server.
+#   - ext_proc message_timeout 15s: any stall falls through to the main LLM.
 #
 # Endpoint: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1 in-cluster,
 # https://llm.j5t.io/v1 on the LAN (route in 10-httproute.yaml).
@@ -61,6 +59,8 @@ spec:
   chart:
     spec:
       chart: semantic-router
+      # Chart and router image move together (renovate.json "vLLM Semantic
+      # Router" group): chart 0.5.0 passes -gateway=, which v0.4.0 rejects.
       version: 0.5.0
       sourceRef:
         kind: HelmRepository
@@ -76,8 +76,14 @@ spec:
     remediation:
       retries: 3
   values:
+    # Istio's Envoy calls the router over ext_proc. The chart's default,
+    # standalone, has the router serve HTTP itself; config.listeners is unused
+    # in extproc mode.
+    gateway:
+      mode: extproc
     image:
-      tag: v0.4.0
+      # Default repository vllm-sr (same digests as extproc for v0.5.0).
+      tag: v0.5.0
     persistence:
       enabled: true
       storageClassName: longhorn-v2
@@ -87,263 +93,204 @@ spec:
     resources:
       requests:
         cpu: 500m
-        memory: 2Gi
+        memory: 3Gi
       limits:
         cpu: '4'
-        memory: 4Gi
+        # Vela 3 (vela3-fast) package is 6.6 GB with all adapters; complexity
+        # needs only part of it. Tune down once measured.
+        memory: 8Gi
     configMap:
-      applyValuesRevision: '7'
+      applyValuesRevision: '8'
     configOverride:
-      version: v0.3
-      listeners:
-      - name: grpc-50051
-        address: 0.0.0.0
-        port: 50051
-        timeout: 300s
       global:
+        model_catalog:
+          deployments:
+            primary:
+              provider: model_runtime
+              artifact: vllm-sr/vela3-fast
+              revision: fa60e3aa41132c60bf05a84cabfdced39cb6d4f7
+              device: cpu
         router:
-          include_config_models_in_list: true
-          auto_model_names:
-          - auto
-          - vllm-sr/auto
+          list_backend_models: true
+          skip_processing:
+            enabled: false
+        services:
+          observability:
+            tracing: {}
+          response_api: {}
         stores:
           response_cache:
-            enabled: false
             backend_type: memory
-        integrations:
-          tools:
-            enabled: false
-        model_catalog:
-          bindings:
-            embedding:
-              deployment: vela-embedding
-              contract: embedding.v1
-              adapter: mmbert
-          deployments:
-            vela-embedding:
-              artifact: models/Vela-1.0-Encoder-307M-Embedding
-              provider: candle
-              device: cpu
-              precision: fp32
-              input:
-                max_tokens: 64
-                overflow: truncate
-          embeddings:
-            semantic:
-              embedding_config:
-                model_type: mmbert
-                preload_embeddings: true
-                full_context: false
-                target_layer: 22
-                target_dimension: 768
-                min_score_threshold: 0.45
       providers:
         defaults:
           model: qwen
         models:
-        - name: qwen
-          provider_model_id: qwen4-35b-a3b
-          api_format: openai
-          backend_refs:
-          - name: llama-server
-            provider: vllm
-            endpoint: llama-server.llm.svc.cluster.local:8080
-            protocol: http
-            weight: 1
-        - name: vision
-          provider_model_id: vision
-          api_format: openai
-          backend_refs:
-          - name: vllm-vision
-            provider: vllm
-            endpoint: vllm-vision.llm.svc.cluster.local:8080
-            protocol: http
-            weight: 1
-        - name: claude
-          provider_model_id: claude
-          api_format: openai
-          backend_refs:
-          - name: privacy-gate
-            provider: vllm
-            endpoint: privacy-gate.llm.svc.cluster.local:8080
-            protocol: http
-            weight: 1
-      routing:
-        modelCards:
-        - name: qwen
-          description: 'Main local model: Qwen4-35B-A3B MoE + MTP on the Strix Halo (llama.cpp).'
-          context_window_size: 1048576
-          modality: text
-        - name: vision
-          description: Qwen3.5-9B on an Arc Pro B50 (vLLM); image understanding.
-          context_window_size: 32768
-          modality: omni
-          capabilities:
-          - vision
-          - image_understanding
-          - text
-        - name: claude
-          description: 'Escalation target behind the privacy gate (shadow: served
-            by qwen).'
-          context_window_size: 1000000
-          modality: text
-        signals:
-          input_modality:
-          - name: image_input
-            description: Request contains at least one image content part.
-            modality: image
-          context:
-          - name: fits_fastlane
-            min_tokens: '0'
-            max_tokens: 24K
-            description: Fits the B50 vision model's 32K window with room to answer.
-          - name: beyond_local
-            min_tokens: 128K
-            description: Long enough that local models get slow or run out of window.
-          keywords:
-          - name: escalate_request
-            operator: OR
-            case_sensitive: false
-            keywords:
-            - use claude
-            - ask claude
-            - escalate to claude
-            - think harder
-            - deep dive
-          structure:
-          - name: short_message
-            description: Latest user message is at most ~1500 words (~2K tokens).
-            feature:
-              type: count
-              source:
-                type: regex
-                pattern: \S+
-            predicate:
-              lte: 1500
-          complexity:
-          - name: difficulty
-            threshold: 0.1
-            # Only judge messages short enough to judge; see the header.
-            composer:
-              operator: AND
-              conditions:
-              - type: structure
-                name: short_message
-            description: Easy vs hard household / homelab requests (latest user message).
-            hard:
-              candidates:
-              - debug why this kubernetes deployment keeps crashing and propose a
-                fix
-              - write a program that parses these logs and reports anomalies
-              - analyze the root cause of this failure
-              - compare multiple design tradeoffs and recommend one
-              - plan a multi-step migration with rollback steps
-              - refactor this code and explain the changes
-              - solve this step by step and show your reasoning
-            easy:
-              candidates:
-              - what's the weather like today
-              - summarize this email briefly
-              - give this chat a short title
-              - rewrite this sentence to sound friendlier
-              - what time does the store close
-              - translate this to spanish
-              - answer briefly
-          conversation:
-          - name: has_tools
-            description: Request defines at least one tool (agent turns).
-            feature:
-              type: count
-              source:
-                type: tool_definition
-            predicate:
-              gte: 1
-        decisions:
-        - name: vision-request
-          description: Image-bearing requests that fit the B50's 32K window go to
-            the vision model; oversized ones fall through (they truncated the image
-            out and hallucinated). Agent turns should arrive text-only (Hermes
-            captions via vision_analyze), so this mainly serves direct image chats.
-          priority: 1000
-          rules:
-            operator: AND
-            conditions:
-            - type: input_modality
-              name: image_input
-            - type: context
-              name: fits_fastlane
-          modelRefs:
-          - model: vision
-            use_reasoning: false
-        - name: claude-explicit
-          description: User asked to escalate -> privacy gate (Claude once enforced).
-          priority: 700
-          rules:
-            operator: AND
-            conditions:
-            - type: keyword
-              name: escalate_request
-          modelRefs:
-          - model: claude
-            use_reasoning: false
-        - name: claude-long
-          description: '>=128K tokens -> privacy gate (Claude once enforced).'
-          priority: 600
-          rules:
-            operator: AND
-            conditions:
-            - type: context
-              name: beyond_local
-          modelRefs:
-          - model: claude
-            use_reasoning: false
-        - name: claude-hard
-          description: Hard request -> privacy gate (Claude once enforced).
-          priority: 500
-          rules:
-            operator: AND
-            conditions:
-            - type: complexity
-              name: difficulty:hard
-          modelRefs:
-          - model: claude
-            use_reasoning: false
-        - name: vision-fastlane
-          description: 'LIVE: easy, short, tool-free chats go to the B50 vision model
-            (agent turns stay on qwen).'
-          priority: 400
-          rules:
-            operator: AND
-            conditions:
-            - type: complexity
-              name: difficulty:easy
-            - type: context
-              name: fits_fastlane
-            - operator: NOT
-              conditions:
-              - type: conversation
+          - api_format: openai
+            backend_refs:
+              - endpoint: llama-server.llm.svc.cluster.local:8080
+                name: llama-server
+                protocol: http
+                provider: vllm
+                weight: 1
+            name: qwen
+            provider_model_id: qwen4-35b-a3b
+            context_window_size: 1048576
+            description: 'Main local model: Qwen4-35B-A3B MoE + MTP on the Strix Halo (llama.cpp).'
+          - api_format: openai
+            backend_refs:
+              - endpoint: vllm-vision.llm.svc.cluster.local:8080
+                name: vllm-vision
+                protocol: http
+                provider: vllm
+                weight: 1
+            name: vision
+            provider_model_id: vision
+            capabilities:
+              - vision
+              - image_understanding
+              - text
+            context_window_size: 32768
+            description: Qwen3.5-9B on an Arc Pro B50 (vLLM); image understanding.
+            modalities: {input: [text, image], output: [text]}
+          - api_format: openai
+            backend_refs:
+              - endpoint: privacy-gate.llm.svc.cluster.local:8080
+                name: privacy-gate
+                protocol: http
+                provider: vllm
+                weight: 1
+            name: claude
+            provider_model_id: claude
+            context_window_size: 1000000
+            description: 'Escalation target behind the privacy gate (shadow: served by qwen).'
+      recipes:
+        - name: default
+          decisions:
+            - description: Image-bearing requests that fit the B50's 32K window go to the vision model; oversized ones fall through (they truncated the image out and hallucinated). Agent turns should arrive text-only (Hermes captions via vision_analyze), so this mainly serves direct image chats.
+              modelRefs:
+                - model: vision
+                  use_reasoning: false
+              name: vision-request
+              priority: 1000
+              rules:
+                conditions:
+                  - name: image_input
+                    type: input_modality
+                  - name: fits_fastlane
+                    type: context
+                operator: AND
+            - description: User asked to escalate -> privacy gate (Claude once enforced).
+              modelRefs:
+                - model: claude
+                  use_reasoning: false
+              name: claude-explicit
+              priority: 700
+              rules:
+                conditions:
+                  - name: escalate_request
+                    type: keyword
+                operator: AND
+            - description: '>=128K tokens -> privacy gate (Claude once enforced).'
+              modelRefs:
+                - model: claude
+                  use_reasoning: false
+              name: claude-long
+              priority: 600
+              rules:
+                conditions:
+                  - name: beyond_local
+                    type: context
+                operator: AND
+            - description: Hard request -> privacy gate (Claude once enforced).
+              modelRefs:
+                - model: claude
+                  use_reasoning: false
+              name: claude-hard
+              priority: 500
+              rules:
+                conditions:
+                  - name: difficulty
+                    type: complexity
+                    label: hard
+                  - name: short_message
+                    type: keyword
+                operator: AND
+            - description: 'LIVE: easy, short, tool-free chats go to the B50 vision model (agent turns stay on qwen).'
+              modelRefs:
+                - model: vision
+                  use_reasoning: false
+              name: vision-fastlane
+              priority: 400
+              rules:
+                conditions:
+                  - name: difficulty
+                    type: complexity
+                    label: easy
+                  - name: fits_fastlane
+                    type: context
+                  - conditions:
+                      - name: has_tools
+                        type: conversation
+                    operator: NOT
+                  - name: short_message
+                    type: keyword
+                operator: AND
+            - description: Everything else goes to the main model.
+              modelRefs:
+                - model: qwen
+                  use_reasoning: false
+              name: default-route
+              priority: 1
+              rules:
+                conditions: []
+                operator: AND
+          signals:
+            complexity:
+              - description: Easy vs hard household / homelab requests (latest user message).
+                name: difficulty
+                deployment: primary
+            context:
+              - description: Fits the B50 vision model's 32K window with room to answer.
+                max_tokens: 24K
+                min_tokens: "0"
+                name: fits_fastlane
+              - description: Long enough that local models get slow or run out of window.
+                min_tokens: 128K
+                name: beyond_local
+            conversation:
+              - description: Request defines at least one tool (agent turns).
+                feature:
+                  source:
+                    type: tool_definition
+                  type: count
                 name: has_tools
-          modelRefs:
-          - model: vision
-            use_reasoning: false
-        - name: default-route
-          description: Everything else goes to the main model.
-          priority: 1
-          rules:
-            operator: AND
-            conditions: []
-          modelRefs:
-          - model: qwen
-            use_reasoning: false
-  postRenderers:
-  - kustomize:
-      patches:
-      - target:
-          kind: Service
-          name: semantic-router-metrics
-        patch: "- op: add\n  path: /metadata/annotations/prometheus.io~1scrape\n \
-          \ value: \"true\"\n- op: add\n  path: /metadata/annotations/prometheus.io~1port\n\
-          \  value: \"9190\"\n"
+                predicate:
+                  gte: 1
+            input_modality:
+              - description: Request contains at least one image content part.
+                modality: image
+                name: image_input
+            keywords:
+              - case_sensitive: false
+                keywords:
+                  - use claude
+                  - ask claude
+                  - escalate to claude
+                  - think harder
+                  - deep dive
+                name: escalate_request
+                operator: OR
+              - description: Latest user message is at most ~1500 words (~2K tokens).
+                name: short_message
+                operator: OR
+                method: regex
+                keywords: [\S+]
+                count:
+                  lte: 1500
+      version: v0.5
+      entrypoints:
+        - model_names: [auto, vllm-sr/auto]
+          recipe: default
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
