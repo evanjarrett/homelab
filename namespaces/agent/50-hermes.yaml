@@ -257,7 +257,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: kubectl
-          image: docker.io/nousresearch/hermes-agent:v1.0.0@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8
+          image: docker.io/nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -299,7 +299,7 @@ spec:
               mountPath: /opt/data
       containers:
         - name: hermes
-          image: docker.io/nousresearch/hermes-agent:v1.0.0@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8
+          image: docker.io/nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -431,7 +431,7 @@ spec:
         # Auth is basic auth from that Secret (HERMES_DASHBOARD_BASIC_AUTH_* —
         # env wins over config); the public bind + public_url engages the sign-in.
         - name: dashboard
-          image: docker.io/nousresearch/hermes-agent:v1.0.0@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8
+          image: docker.io/nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -492,7 +492,7 @@ spec:
         # as an Open WebUI file and links it. Cluster-internal only (no route); serves just this
         # directory (http.server refuses paths outside it), and readiness does not depend on it.
         - name: media
-          image: docker.io/nousresearch/hermes-agent:v1.0.0@sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8
+          image: docker.io/nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
