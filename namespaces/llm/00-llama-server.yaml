@@ -87,13 +87,15 @@ spec:
             # attention), 1M native ctx. UD-Q6_K is 2 shards: 00002 is the n-gram
             # (engram/PLE) table, required at load. Text-only here: images go to
             # Qwen3.5-9B on a B50 (vllm-vision) via the semantic router, so no mmproj.
-            # Plus the MTP draft head for speculative decoding.
+            # Plus the MTP draft head for speculative decoding: the 2026-12-07 update
+            # (same size as the old file, so it gets a new path; the sync only checks
+            # path + size).
             # Keep in step with the --model / --model-draft paths below.
             - name: MODEL_FILES
               value: |
                 qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf
                 qwen4/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf
-                qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
+                qwen4/mtp-1207/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
           volumeMounts:
             - name: models
               mountPath: /nfs
@@ -125,7 +127,7 @@ spec:
             - "--spec-type"             # MTP speculative decoding (Qwen3.8-27B: 19-20 tok/s vs ~10
             - "draft-mtp"               #   without; Qwen4 numbers not measured yet)
             - "--model-draft"
-            - "/models/qwen4/mtp-Qwen4-35B-A3B-Q8_0.gguf"
+            - "/models/qwen4/mtp-1207/mtp-Qwen4-35B-A3B-Q8_0.gguf"  # Qwen's 2026-12-07 MTP update (mean accepted 2.5 -> 3.1 at n-max 3)
             - "--spec-draft-ngl"
             - "all"
             - "--spec-draft-n-max"
