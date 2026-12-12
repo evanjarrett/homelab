@@ -1,6 +1,6 @@
 # Privacy gate: the semantic router's `claude` model (30-semantic-router.yaml).
 #
-#   router decides "escalate" -> x-vsr-selected-model: claude -> privacy-gate:8080
+#   router decides "escalate" -> x-vsr-route-model: claude -> privacy-gate:8080
 #     sensitive (rules / vision classifier / tainted / any error) -> llama-server (local)
 #     clean -> SHADOW (GATE_MODE=shadow): logged + counted as would_escalate,
 #              still served by llama-server. Nothing is sent to Anthropic.
