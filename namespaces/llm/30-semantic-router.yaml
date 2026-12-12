@@ -104,6 +104,10 @@ spec:
                 path: /spec/strategy
                 value:
                   type: Recreate
+                  # null drops the defaulted rollingUpdate block, which
+                  # server-side apply would otherwise keep (Forbidden with
+                  # Recreate).
+                  rollingUpdate: null
   values:
     # Istio's Envoy calls the router over ext_proc. The chart's default,
     # standalone, has the router serve HTTP itself; config.listeners is unused
