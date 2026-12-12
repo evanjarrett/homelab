@@ -133,7 +133,7 @@ spec:
         # needs only part of it. Tune down once measured.
         memory: 8Gi
     configMap:
-      applyValuesRevision: '9'
+      applyValuesRevision: '10'
     configOverride:
       global:
         model_catalog:
@@ -141,7 +141,9 @@ spec:
             primary:
               provider: model_runtime
               artifact: vllm-sr/vela3-fast
-              revision: fa60e3aa41132c60bf05a84cabfdced39cb6d4f7
+              # The pin router v0.5.0 ships (vllm_srun/registry/tables/vela3.py);
+              # another revision is not recognised as a model family.
+              revision: 7cbefd4b92b57234bd0ffb9872451e81abcdac79
               device: cpu
         router:
           list_backend_models: true
