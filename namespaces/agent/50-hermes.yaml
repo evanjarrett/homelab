@@ -189,6 +189,21 @@ data:
       provider: comfyui
       comfyui:
         model: flux3-klein
+    # web_search -> the in-cluster SearXNG (70-searxng.yaml; URL from SEARXNG_URL env).
+    # Both pins are needed. Without search_backend, the managed Nous route (free
+    # Perplexity via the `nous` login) wins over SEARXNG_URL. Without extract_backend,
+    # SEARXNG_URL makes autodetect hand web_extract to SearXNG, which can't fetch pages.
+    # parallel is the keyless Parallel tier, which autodetect picked for extract before.
+    web:
+      search_backend: searxng
+      extract_backend: parallel
+    # Nous managed connectors (Canva, ...) come with the `nous` login and show up in
+    # tool_search next to the deferred built-ins. With them on, an image request found
+    # canva_mcp GENERATE_IMAGE (not connected -> CONNECTION_REQUIRED) before image_generate
+    # (2026-12-12). None are connected or wanted here.
+    tools:
+      connectors:
+        enabled: false
     # Below: live edits pulled back from config.yaml (Hermes wrote these).
     telemetry:
       shared_metrics:
@@ -367,6 +382,9 @@ spec:
             # Model id advertised on /v1/models (what Open WebUI lists).
             - name: API_SERVER_MODEL_NAME
               value: jett
+            # web_search backend (pinned by web.search_backend in the seed config).
+            - name: SEARXNG_URL
+              value: http://searxng.agent.svc.cluster.local:8080
             - name: API_SERVER_KEY
               valueFrom:
                 secretKeyRef:

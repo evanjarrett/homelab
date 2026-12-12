@@ -12,6 +12,13 @@ Run inside the pod (no restart needed; the model list is re-read on the next pag
   kubectl -n agent exec deploy/open-webui -- sh -c \
     'cd /app/backend && PYTHONPATH=/app/backend WEBUI_SECRET_KEY="$(cat data/.webui_secret_key)" python3 /tmp/model_overrides.py'
 
+The override also turns the Image toggle on by default in new qwen chats (meta
+defaultFeatureIds). Open WebUI only offers generate_image when the chat request carries
+features.image_generation, i.e. that toggle, and it resets to off on every new chat. With it
+off, qwen answers "I don't have an image tool" (seen 2026-12-12). qwen uses native function
+calling, so the toggle only offers the tool; it does not force a generation per message (that
+happens only with function_calling=legacy).
+
 Takes a consistent SQLite backup first (data/webui.db.bak-<timestamp>-models). Re-running
 updates the prompt in place. Edits made in Admin > Models > qwen are kept in the same row, so
 pull them back here before re-running.
@@ -34,7 +41,7 @@ IMAGE_RULE = (
 )
 
 OVERRIDES = {
-    "qwen": {"name": "qwen", "system": IMAGE_RULE},
+    "qwen": {"name": "qwen", "system": IMAGE_RULE, "default_features": ["image_generation"]},
 }
 
 
@@ -52,11 +59,14 @@ async def main() -> None:
         existing = await Models.get_model_by_id(model_id)
         params = dict(existing.params.model_dump() if existing else {})
         params["system"] = o["system"]
+        meta = existing.meta.model_dump() if existing else {}
+        if "default_features" in o:
+            meta["defaultFeatureIds"] = o["default_features"]
         form = ModelForm(
             id=model_id,
             base_model_id=None,
             name=existing.name if existing else o["name"],
-            meta=existing.meta if existing else ModelMeta(),
+            meta=ModelMeta(**meta),
             params=ModelParams(**params),
             access_grants=PUBLIC,
             is_active=True,

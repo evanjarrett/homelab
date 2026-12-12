@@ -1,0 +1,179 @@
+# SearXNG: self-hosted metasearch, the web_search backend for both Jett paths.
+#   - Hermes (50-hermes.yaml): SEARXNG_URL + `web.search_backend: searxng` in the
+#     seed. The pin is required. Hermes checks its managed Nous route (free
+#     Perplexity search via the `nous` login in auth.json) BEFORE the SEARXNG_URL
+#     autodetect, and setting SEARXNG_URL without pinning extract would also move
+#     web_extract to SearXNG, which cannot fetch pages.
+#   - Open WebUI (60-open-webui.yaml): engine `searxng`, query URL below. Those
+#     settings live in its DB; open-webui-websearch/apply.py writes them.
+# Query URL: http://searxng.agent.svc.cluster.local:8080/search?q=<query>&format=json
+#
+# Cluster-internal only (no HTTPRoute). The limiter is off (it needs Valkey and
+# exists to stop public bot traffic; the only clients here are in-cluster) and
+# JSON output is on (both clients ask for format=json; without it SearXNG 403s).
+# Upstream engines see the node's egress IP; heavy agent use can get Google/Bing
+# to rate-limit or CAPTCHA it for a while. SearXNG skips a suspended engine and
+# answers from the rest (DuckDuckGo, Brave, Startpage, ...).
+#
+# secret_key: generated into the settings file by the init container on every
+# start, so no Secret to provision. It only signs preference cookies and image-
+# proxy URLs (proxy off), neither of which an API client uses.
+#
+# Image: official multi-arch (amd64/arm64/arm). Upstream publishes rolling
+# date-hash tags only; pinned to tag + digest for Renovate.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-config
+  namespace: agent
+data:
+  # Overlay on upstream defaults (use_default_settings): only what differs.
+  settings.yml: |
+    use_default_settings: true
+    general:
+      instance_name: searxng
+      enable_metrics: false
+    server:
+      secret_key: "@SECRET_KEY@"
+      limiter: false
+      public_instance: false
+      image_proxy: false
+      method: GET
+    search:
+      safe_search: 0
+      autocomplete: ""
+      formats:
+        - html
+        - json
+    outgoing:
+      request_timeout: 4.0
+      max_request_timeout: 10.0
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: searxng
+  template:
+    metadata:
+      labels:
+        app: searxng
+      annotations:
+        # Roll the pod when settings.yml changes (the init container copies it once).
+        config.j5t.io/settings-rev: "1"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 977           # `searxng` in the image
+        runAsGroup: 977
+        fsGroup: 977
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: settings
+          image: docker.io/searxng/searxng:2026.12.12-24d2ed53d@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              key="$(head -c 48 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9')"
+              sed "s/@SECRET_KEY@/$key/" /config-src/settings.yml > /etc/searxng/settings.yml
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: config-src
+              mountPath: /config-src
+              readOnly: true
+            - name: config
+              mountPath: /etc/searxng
+      containers:
+        - name: searxng
+          image: docker.io/searxng/searxng:2026.12.12-24d2ed53d@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            # The image binds "::"; this cluster's pod network is IPv4.
+            - name: GRANIAN_HOST
+              value: 0.0.0.0
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/searxng
+            - name: cache
+              mountPath: /var/cache/searxng
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config-src
+          configMap:
+            name: searxng-config
+        - name: config
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: cache
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: agent
+spec:
+  selector:
+    app: searxng
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
