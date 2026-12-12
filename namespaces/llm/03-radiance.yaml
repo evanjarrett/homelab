@@ -15,12 +15,11 @@
 # Traps:
 #   - The official stilldeadcode/radiance image fails on gfx1151 (no kernel for
 #     op hc_write_read). kyuz0's build of the same 2.6.0 commit works: pinned below.
-#   - The model loads from the node-local Longhorn cache (llama-model-cache,
-#     02-model-cache.yaml). In the 2026-12-06 test, Radiance reading it at ~2 GB/s
-#     coincided with spdk_tgt dying on .163 (every V2 volume on the node dropped,
-#     load failed with "staged weight(s) were never delivered"). One occurrence,
-#     cause unknown. If it recurs, mount llama-models (NFS, ~0.3 GB/s, ~2 min
-#     load) at /models instead and drop the init container.
+#   - The model loads from NFS (llama-models, ~0.3 GB/s, ~2 min load). Loading
+#     it from the node-local Longhorn V2 cache (llama-model-cache) at ~2 GB/s
+#     killed spdk_tgt on .163 on 2026-12-06 and again on 2026-12-12: every V2
+#     volume on the node dropped, and the load failed with "staged weight(s)
+#     were never delivered". The llama-server fallback still uses the cache.
 #   - Hermes sends reasoning_effort "medium", which the Qwen4 template refuses
 #     (it takes xhigh/high/low/off): reasoning-effort-map rewrites it.
 #   - Startup warns "small-bar" (512 MiB). On this APU that is the UMA carve-out;
@@ -83,28 +82,10 @@ spec:
     spec:
       nodeSelector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
-      initContainers:
-        # Fill the node-local cache from NFS (downloading to NFS first if
-        # missing). Script: 02-model-cache.yaml. The llama.cpp files stay listed
-        # so the llama-server fallback starts from cache too (111 of 147 GB).
-        - name: model-cache
-          image: alpine:latest
-          command: ["sh", "-c", "apk add --no-cache -q curl rsync && exec sh /scripts/sync.sh"]
-          env:
-            - name: MODEL_FILES
-              value: |
-                radiance/qwen4-35b-a3b-iq8r-df2.rad https://huggingface.co/StillDeadcode/qwen4-35b-a3b-iq8r-rtn/resolve/7e3f4bfd8a54687af4be6066ee30508b51b7e84b/qwen4-35b-a3b-iq8r-df2.rad
-                qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf
-                qwen4/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-Q6_K/Qwen4-35B-A3B-UD-Q6_K-00002-of-00002.gguf
-                qwen4/mtp-1207/mtp-Qwen4-35B-A3B-Q8_0.gguf https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf
-          volumeMounts:
-            - name: models
-              mountPath: /nfs
-            - name: model-cache
-              mountPath: /models
-            - name: model-cache-sync
-              mountPath: /scripts
-              readOnly: true
+      # The init container that filled the node-local Longhorn cache is gone:
+      # loading the .rad from the V2 cache volume killed spdk_tgt on .163 twice
+      # (2026-12-06 and 2026-12-12), and each time every V2 volume with a replica
+      # there dropped. Radiance now reads straight from NFS (~2 min load).
       containers:
         - name: radiance
           image: docker.io/kyuz0/amd-strix-halo-toolboxes:radiance-rocm-10.1@sha256:d96f8afc63ede5ded83e8dce463d6f9970062b8fe5e25f9018ba970d01991bfc
@@ -133,7 +114,7 @@ spec:
           securityContext:
             privileged: true
           volumeMounts:
-            - name: model-cache         # local copy, filled by the init container
+            - name: models              # NFS; see the note above containers
               mountPath: /models
               readOnly: true
             - name: config
@@ -148,13 +129,7 @@ spec:
       volumes:
         - name: models
           persistentVolumeClaim:
-            claimName: llama-models   # NFS: source of truth for the cache
-        - name: model-cache
-          persistentVolumeClaim:
-            claimName: llama-model-cache
-        - name: model-cache-sync
-          configMap:
-            name: model-cache-sync
+            claimName: llama-models   # NFS
         - name: config
           configMap:
             name: radiance-config
