@@ -269,9 +269,16 @@ spec:
               priority: 500
               rules:
                 conditions:
+                  # Vela 3 picks the top label even on a near tie: an
+                  # image-gen tool turn went "hard" at 0.37 (medium 0.35,
+                  # easy 0.28). The predicate reads the hard score itself
+                  # (decision/engine.go signalPredicateValue), so only a
+                  # confident hard escalates.
                   - name: difficulty
                     type: complexity
                     label: hard
+                    predicate:
+                      gte: 0.5
                   - name: short_message
                     type: keyword
                 operator: AND
