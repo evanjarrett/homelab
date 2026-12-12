@@ -56,6 +56,9 @@ metadata:
 spec:
   releaseName: semantic-router
   interval: 30m
+  # First start of a new router version downloads its models (Vela 3); the
+  # default 5m Helm wait rolled the first v0.5.0 upgrade back.
+  timeout: 30m
   chart:
     spec:
       chart: semantic-router
@@ -75,6 +78,19 @@ spec:
     cleanupOnFail: true
     remediation:
       retries: 3
+  # The models PVC is ReadWriteOnce and the chart sets no strategy, so a
+  # RollingUpdate surge pod on another node waits forever on Multi-Attach.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: semantic-router
+            patch: |
+              - op: add
+                path: /spec/strategy
+                value:
+                  type: Recreate
   values:
     # Istio's Envoy calls the router over ext_proc. The chart's default,
     # standalone, has the router serve HTTP itself; config.listeners is unused
