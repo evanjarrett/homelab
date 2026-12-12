@@ -1,11 +1,11 @@
 # vLLM Semantic Router: one OpenAI-compatible entry point for the local models.
 #
 #   client -> llm-gateway (Istio Gateway, Envoy) --ext_proc--> semantic-router
-#                 |  router classifies the request and sets x-selected-model
-#                 +-- x-selected-model: qwen   -> main LLM (Radiance on the Strix)
-#                 +-- x-selected-model: vision -> vllm-vision  (B50, vLLM)
-#                 +-- x-selected-model: claude -> privacy-gate (40-privacy-gate.yaml)
-#                 +-- x-selected-model: parse  -> vllm-parse (B50, Nemotron Parse)
+#                 |  router classifies the request and sets x-vsr-selected-model
+#                 +-- x-vsr-selected-model: qwen   -> main LLM (Radiance on the Strix)
+#                 +-- x-vsr-selected-model: vision -> vllm-vision  (B50, vLLM)
+#                 +-- x-vsr-selected-model: claude -> privacy-gate (40-privacy-gate.yaml)
+#                 +-- x-vsr-selected-model: parse  -> vllm-parse (B50, Nemotron Parse)
 #                 +-- no header (router down/slow; failure_mode_allow) -> main LLM
 #
 # `auto` decisions (priority): image AND <=24K tokens -> vision (1000); escalate
@@ -438,7 +438,7 @@ spec:
         value: /
       headers:
       - type: Exact
-        name: x-selected-model
+        name: x-vsr-selected-model
         value: qwen
   - backendRefs:
     - name: vllm-vision
@@ -451,7 +451,7 @@ spec:
         value: /
       headers:
       - type: Exact
-        name: x-selected-model
+        name: x-vsr-selected-model
         value: vision
   - backendRefs:
     - name: privacy-gate
@@ -464,7 +464,7 @@ spec:
         value: /
       headers:
       - type: Exact
-        name: x-selected-model
+        name: x-vsr-selected-model
         value: claude
   - backendRefs:
     - name: vllm-parse
@@ -477,7 +477,7 @@ spec:
         value: /
       headers:
       - type: Exact
-        name: x-selected-model
+        name: x-vsr-selected-model
         value: parse
   - backendRefs:
     - name: llama-server
