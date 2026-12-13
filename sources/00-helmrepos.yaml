@@ -22,7 +22,7 @@ metadata:
   name: istio-helmrepo
   namespace: flux-system
 spec:
-  url: https://istio-release.storage.googleapis.com/charts
+  url: https://blob.istio.io/istio-release/charts
   interval: 2h
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
