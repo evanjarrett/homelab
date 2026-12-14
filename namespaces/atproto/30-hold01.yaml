@@ -47,7 +47,6 @@ data:
       # from nothing else (database.did_method defaults to "web"). Do not edit.
       public_url: https://hold01.atcr.io
       public: false
-      test_mode: false
       read_timeout: 5m0s
       write_timeout: 5m0s
       # The captain record already carries this successor (set 2026-07-31);
@@ -176,7 +175,7 @@ spec:
       annotations:
         # Bump this whenever hold01-config changes; the ConfigMap is mounted
         # with subPath, so nothing else will restart the pod.
-        atcr.io/config-revision: "2"
+        atcr.io/config-revision: "3"
     spec:
       # Pin to v2-data-engine-capable nodes, same as the PDS. This label spans
       # BOTH architectures (3 amd64 control-plane + 2 arm64 RK1); the pinned
@@ -227,38 +226,36 @@ spec:
           # OCI index pinned by digest. Covers both architectures spanned by
           # the storage.longhorn-v2 node set (3 amd64 control-plane + 2 arm64
           # RK1):
-          #   linux/amd64  sha256:e47a85d16fab1338113553bf8097edc100b457f95882b4300c8211728fc13f62
-          #   linux/arm64  sha256:6e9745bdbec769e9076fbedfcda07ba997e1303f888afa76b16b065cd71867ca
-          # Built from atcr.io repo commit 2a58cce. The tag is retained
-          # alongside the digest purely for human readability — the digest is
-          # what resolves.
+          #   linux/amd64  sha256:50ffce76988b6008e63daf612f8620527e8f314fc36b84ccb0e2458c0d32542c
+          #   linux/arm64  sha256:1f9b9e247de09de23554498265f2d56e6d7d23d4b2b0193ea1fd6f9a7ff32165
+          # Built from atcr.io repo commit c2a37e6 (PR #65). The tag is
+          # retained alongside the digest purely for human readability — the
+          # digest is what resolves.
           #
-          # Carried forward from the 05b856b image: the firehose-backfill and
-          # scan-broadcaster panic fixes, which still matter here because
-          # hold01's relays are behind after the migration, so every reconnect
-          # spawns a backfill goroutine. Added since: Go 1.26.7 and a full
-          # dependency refresh (indigo, go-libsql, aws-sdk), plus the carstore
-          # now reading blocks through go-block-format directly, the archived
-          # go-libipfs having been dropped.
+          # The reason for this bump is a security fix. The hold accepted
+          # "Authorization: DPoP <token>" on its blob read/write, crew-admin,
+          # manifest purge and requestCrew paths, and validated it by asking
+          # the server named in the token's own iss claim whether the session
+          # belonged to sub. Nothing tied iss to the DID document's PDS, so a
+          # caller could name a server it controls and act as any DID,
+          # including the captain. c2a37e6 removes the DPoP path: holds accept
+          # Bearer service tokens only, which is all the appview ever sends.
           #
-          # 2a58cce adds the reason for this bump. 95d4f7c made the predecessor
-          # check fail open so an unreachable predecessor could not lose its
-          # blobs, but the boolean it flipped also decided manifest ownership,
-          # so hold01 adopted five stale dev manifests naming
-          # did:web:localhost%3A8080 and did:web:172.28.0.3:8080 and reported
-          # all ten of their layers as missing layer records. Ownership is now a
-          # three-state value: an unreachable hold is claimUnknown — don't
-          # delete, but do not adopt. Blob GC is still off here, so what this
-          # actually fixes on hold01 is the admin orphan scan, and it stops a
-          # Reconcile from writing io.atcr.hold.layer records claiming another
-          # hold's content.
+          # Also carried since 2a58cce: gzip on getRepo, history pruning on
+          # every commit plus a `repo prune` command, DID-document refetch when
+          # a service token fails to verify, getQuota restricted to the
+          # caller's own DID, presigned PUT gated behind write access, h2c
+          # (HTTP/1.1 still served, so the gateway route is unchanged), and
+          # the runtime test_mode switch removed in favour of a build tag.
           #
-          # Not a bootstrap loop: images pushed to atcr.io land on the default
-          # hold (seamark, did:plc:wnbpdx4bn5uts5yd2o2g3gnm), not on hold01.
-          # Pulling this image needs the appview + seamark, never hold01
-          # itself. It does couple pod start to atcr.io being up, which is the
-          # same coupling already accepted in llm/, agent/ and loom-system/.
-          image: atcr.io/seamark.cr/hold:2a58cce@sha256:f2eea327f56d59c4cfaf87036f29fa633fd7f3861f1f6304e359735a30be2245
+          # Registry moved from atcr.io/seamark.cr to buoy.cr/evan.jarrett.net
+          # (both covered by the atcr-login pull secret). Still not a bootstrap
+          # loop: this image's manifest names the seamark hold
+          # (did:plc:wnbpdx4bn5uts5yd2o2g3gnm), not hold01, so pulling it
+          # never needs hold01 itself. It does couple pod start to buoy.cr
+          # being up, the same coupling already accepted in llm/, agent/ and
+          # loom-system/.
+          image: buoy.cr/evan.jarrett.net/hold:c2a37e6@sha256:d1a51f6898377a3ed080932ce15092254b67dda9db7bebc16fe1b24a06bb3881
           # Digest-pinned, so the image can never change under us and there is
           # no reason to re-pull on every start.
           imagePullPolicy: IfNotPresent
