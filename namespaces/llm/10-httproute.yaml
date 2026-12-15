@@ -10,8 +10,9 @@ spec:
   hostnames:
     - llama.j5t.io
   rules:
+    # Adds a thinking budget by effort, then on to llama-server (04-thinking-budget.yaml).
     - backendRefs:
-        - name: llama-server
+        - name: thinking-budget
           port: 8080
 ---
 apiVersion: gateway.networking.k8s.io/v1
