@@ -282,8 +282,9 @@ spec:
         - protocol: TCP
           port: 8080
 ---
-# VictoriaMetrics (monitoring namespace) scrapes the annotated Services:
-# privacy-gate :8080/metrics and semantic-router-metrics :9190.
+# vmagent (monitoring namespace) scrapes the model servers and privacy-gate on
+# :8080/metrics, and semantic-router-metrics on :9190 (jobs llm-engines and
+# llm-routing in namespaces/monitoring/00-victoria-metrics-release.yaml).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -294,7 +295,7 @@ spec:
     matchExpressions:
       - key: app
         operator: In
-        values: [privacy-gate]
+        values: [radiance, vllm-vision, vllm-embed, vllm-rerank, vllm-parse, privacy-gate]
   policyTypes:
     - Ingress
   ingress:
