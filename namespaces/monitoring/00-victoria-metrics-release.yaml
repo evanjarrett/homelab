@@ -109,6 +109,9 @@ spec:
         namespace: flux-system
       version: 0.54.0
   interval: 2h
+  # Three pods restart in turn, each reattaching a Longhorn volume. The default 5m
+  # timed out on 2026-12-10 and left the release failed though the pods came up.
+  timeout: 15m
   install:
     createNamespace: true
     crds: Create
@@ -429,7 +432,86 @@ spec:
             - source_labels: [chip]
               regex: ".*0000:67:00_0"
               target_label: card
-              replacement: "Arc A380"
+              replacement: "Arc Pro B50"
+            # `gpu` names one physical card cluster-wide (there are two B50s) and
+            # matches the `gpu` label the llm-engines job sets, so the LLM Usage
+            # dashboard can filter models and hardware together. Keep both in sync.
+            - source_labels: [node, chip]
+              regex: "talos-cgy-c3m;.*0000:03:00_0"
+              target_label: gpu
+              replacement: "Arc Pro B50 (.161)"
+            - source_labels: [node, chip]
+              regex: "talos-gjw-4r3;.*0000:67:00_0"
+              target_label: gpu
+              replacement: "Arc Pro B50 (.162)"
+            - source_labels: [node, chip]
+              regex: "talos-8yl-cms;.*0000:c3:00_0"
+              target_label: gpu
+              replacement: "Strix Halo (.163)"
+            - source_labels: [node, __name__]
+              regex: "talos-8yl-cms;node_drm_.+"
+              target_label: gpu
+              replacement: "Strix Halo (.163)"
+        # LLM engines: Radiance and the vLLM pods. Both expose vllm:* names with a
+        # model_name label (Radiance adds radiance:*). `gpu` follows the node the
+        # pod runs on; keep it in sync with the node-exporter mapping above.
+        - job_name: "llm-engines"
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces:
+                names: ["llm"]
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_phase]
+              regex: Succeeded|Failed
+              action: drop
+            - source_labels:
+                [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_number]
+              regex: (radiance|vllm-.+);8080
+              action: keep
+            - source_labels: [__meta_kubernetes_pod_label_app]
+              target_label: app
+            - source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
+            - source_labels: [__meta_kubernetes_pod_node_name]
+              target_label: node
+            - source_labels: [__meta_kubernetes_pod_node_name]
+              regex: talos-cgy-c3m
+              target_label: gpu
+              replacement: "Arc Pro B50 (.161)"
+            - source_labels: [__meta_kubernetes_pod_node_name]
+              regex: talos-gjw-4r3
+              target_label: gpu
+              replacement: "Arc Pro B50 (.162)"
+            - source_labels: [__meta_kubernetes_pod_node_name]
+              regex: talos-8yl-cms
+              target_label: gpu
+              replacement: "Strix Halo (.163)"
+          # vLLM pairs every counter/histogram with a *_created timestamp gauge.
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: ".+_created"
+              action: drop
+        # Semantic router and privacy gate. The address match drops the extra
+        # targets the endpoints role emits for other container ports. The gate's
+        # prometheus.io annotations alone don't work: kubernetes-service-endpoints
+        # only keeps pods that also carry a prometheus.io/port annotation.
+        - job_name: "llm-routing"
+          kubernetes_sd_configs:
+            - role: endpoints
+              namespaces:
+                names: ["llm"]
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_service_name, __address__]
+              regex: semantic-router-metrics;.+:9190|privacy-gate;.+:8080
+              action: keep
+            - source_labels: [__meta_kubernetes_service_name]
+              target_label: service
+            - source_labels: [__meta_kubernetes_namespace]
+              target_label: namespace
+            - source_labels: [__meta_kubernetes_pod_name]
+              target_label: pod
         - job_name: "kube-state-metrics"
           kubernetes_sd_configs:
             - role: endpoints
