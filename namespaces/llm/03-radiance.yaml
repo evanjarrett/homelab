@@ -52,6 +52,11 @@ data:
         # request (chat_template_kwargs enable_thinking).
         reasoning-effort: none
         reasoning-effort-map: medium=off,minimal=off,none=off
+        # Cap on thinking per reply when a client does ask for it (effort low/high,
+        # Claude Code by default). Uncapped, one "low" request thought for 32,000
+        # tokens (19 min) on 2026-12-15 and wrote nothing; the median is ~80 and
+        # 94% stay under this. A request's own thinking budget overrides it.
+        thinking-token-budget: 2048
         # Qwen's non-thinking sampling preset (same as llama-server had).
         temp: 0.7
         top-p: 0.8
@@ -78,7 +83,7 @@ spec:
         llm-backend: main         # selected by the llama-server Service
       annotations:
         # Restart when the config changes (bump by hand with the ConfigMap).
-        radiance.j5t.io/config-rev: "1"
+        radiance.j5t.io/config-rev: "2"
     spec:
       nodeSelector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
