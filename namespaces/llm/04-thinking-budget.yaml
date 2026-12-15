@@ -1,0 +1,296 @@
+# Thinking budget by effort level, in front of Radiance for llama.j5t.io.
+#
+# Radiance has one server-wide cap (thinking-token-budget in 03-radiance.yaml) and
+# honours a budget in the request. Claude Code sends only an effort: thinking
+# "adaptive" plus output_config.effort, "high" by default, and ignores
+# MAX_THINKING_TOKENS for models it doesn't know. This proxy adds the budget:
+#   low 2048, high 8192, xhigh 12000
+# Medium is left alone (Radiance maps it to off), and so is any request that
+# already carries a budget or turns thinking off.
+#
+# Only llama.j5t.io (10-httproute.yaml) goes through here. In-cluster clients use
+# the llama-server Service directly and keep the server-wide cap. To bypass the
+# proxy, point that route back at llama-server.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: thinking-budget-code
+  namespace: llm
+data:
+  thinking_budget.py: |
+    """Sets a thinking budget from the request's effort level, in front of Radiance.
+
+    Radiance has one server-wide thinking cap and honours a budget in the request, but
+    Claude Code sends only an effort (thinking "adaptive" + output_config.effort). This
+    proxy adds the matching budget and streams everything else through unchanged.
+    """
+    import http.client
+    import http.server
+    import json
+    import os
+    import select
+    import socket
+    import sys
+    import threading
+
+    UPSTREAM = os.environ.get("UPSTREAM", "llama-server.llm.svc.cluster.local:8080")
+    BUDGETS = {k.strip(): int(v) for k, v in
+               (p.split("=") for p in os.environ.get("BUDGETS", "low=2048,high=8192,xhigh=12000").split(","))}
+    TIMEOUT = float(os.environ.get("UPSTREAM_TIMEOUT", "10800"))
+    MAX_BODY = 256 * 1024 * 1024
+    FLAT = ("thinking_token_budget", "thinking_budget", "thinking_budget_tokens", "reasoning_budget_tokens")
+    HOP = {"connection", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding",
+           "upgrade", "content-length", "host", "expect"}
+
+
+    def add_budget(path, raw):
+        """Returns (body, effort, budget); the body is the original bytes unless a budget was added."""
+        path = path.split("?", 1)[0]
+        if path not in ("/v1/messages", "/v1/chat/completions"):
+            return raw, None, None
+        try:
+            body = json.loads(raw)
+            thinking = body.get("thinking")
+            if path == "/v1/messages":
+                effort = (body.get("output_config") or {}).get("effort")
+                budget = BUDGETS.get(effort)
+                if budget is None or (thinking is not None and (
+                        thinking.get("type") not in ("adaptive", "enabled") or thinking.get("budget_tokens") is not None)):
+                    return raw, effort, None
+                body["thinking"] = {**(thinking or {"type": "adaptive"}), "budget_tokens": budget}
+            else:
+                reasoning = body.get("reasoning") or {}
+                effort = body.get("reasoning_effort") or reasoning.get("effort")
+                budget = BUDGETS.get(effort)
+                if (budget is None or any(body.get(k) is not None for k in FLAT)
+                        or reasoning.get("max_tokens") is not None or (thinking or {}).get("budget_tokens") is not None):
+                    return raw, effort, None
+                body["thinking_token_budget"] = budget
+            return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(), effort, budget
+        except (ValueError, AttributeError, TypeError):
+            return raw, None, None  # malformed or unexpected: Radiance gives the proper error
+
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):
+            pass
+
+        def read_body(self):
+            if "chunked" in self.headers.get("transfer-encoding", "").lower():
+                parts, total = [], 0
+                while size := int(self.rfile.readline().split(b";")[0], 16):
+                    total += size
+                    if total > MAX_BODY:
+                        raise ValueError("body too large")
+                    parts.append(self.rfile.read(size))
+                    self.rfile.readline()
+                while self.rfile.readline().strip():
+                    pass
+                return b"".join(parts)
+            size = int(self.headers.get("content-length") or 0)
+            if size > MAX_BODY:
+                raise ValueError("body too large")
+            return self.rfile.read(size)
+
+        def watch(self, upstream, done):
+            """Drops the upstream request when the client goes away, so Radiance stops generating."""
+            while not done.wait(1):
+                try:
+                    if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                        upstream.sock.shutdown(socket.SHUT_RDWR)
+                        return
+                except (OSError, AttributeError, ValueError):
+                    return
+
+        def handle_any(self):
+            if self.path == "/proxy-healthz":
+                return self.reply(200, b"ok")
+            try:
+                raw = self.read_body()
+            except ValueError:
+                self.close_connection = True
+                return self.reply(400, b"bad request body")
+            body, effort, budget = add_budget(self.path, raw) if self.command == "POST" else (raw, None, None)
+            if effort is not None:
+                print(f"effort={effort} budget={budget or 'unchanged'} path={self.path}", flush=True)
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
+            upstream, done = http.client.HTTPConnection(UPSTREAM, timeout=TIMEOUT), threading.Event()
+            started = False
+            try:
+                upstream.connect()
+                threading.Thread(target=self.watch, args=(upstream, done), daemon=True).start()
+                upstream.request(self.command, self.path, body or None, headers)
+                answer = upstream.getresponse()
+                length = answer.getheader("content-length")
+                no_body = self.command == "HEAD" or answer.status in (204, 304)
+                self.send_response_only(answer.status, answer.reason)
+                for k, v in answer.getheaders():
+                    if k.lower() not in HOP:
+                        self.send_header(k, v)
+                if length is not None:
+                    self.send_header("content-length", length)
+                elif not no_body:
+                    self.send_header("transfer-encoding", "chunked")
+                started = True
+                self.end_headers()
+                if no_body:
+                    return
+                while data := answer.read1(65536):
+                    self.wfile.write(data if length is not None else b"%x\r\n%s\r\n" % (len(data), data))
+                if length is None:
+                    self.wfile.write(b"0\r\n\r\n")
+            except (OSError, http.client.HTTPException) as e:
+                self.close_connection = True
+                print(f"upstream or client error: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                if not started:
+                    try:
+                        self.reply(502, b"thinking-budget: Radiance is unreachable")
+                    except OSError:
+                        pass
+            finally:
+                done.set()
+                upstream.close()
+
+        def reply(self, status, body):
+            self.send_response_only(status)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = do_HEAD = do_PUT = do_DELETE = do_OPTIONS = handle_any
+
+
+    if __name__ == "__main__":
+        http.server.ThreadingHTTPServer.daemon_threads = True
+        http.server.ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("PORT", "8080"))), Handler).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thinking-budget
+  namespace: llm
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: thinking-budget
+  template:
+    metadata:
+      labels:
+        app: thinking-budget
+      annotations:
+        # Restart when the code changes (bump by hand with the ConfigMap).
+        thinking-budget.j5t.io/code-rev: "1"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Python as PID 1 ignores SIGTERM, so running replies get this long to finish.
+      terminationGracePeriodSeconds: 600
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: proxy
+          image: docker.io/library/python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-u", "/app/thinking_budget.py"]
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: UPSTREAM
+              value: llama-server.llm.svc.cluster.local:8080
+            - name: BUDGETS
+              value: low=2048,high=8192,xhigh=12000
+            # Must outlast a long prefill, during which no bytes arrive.
+            - name: UPSTREAM_TIMEOUT
+              value: "10800"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /proxy-healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /proxy-healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 20m
+              memory: 48Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: code
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: thinking-budget-code
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thinking-budget
+  namespace: llm
+spec:
+  selector:
+    app: thinking-budget
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-thinking-budget-egress
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: thinking-budget
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              llm-backend: main
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-thinking-budget-to-main
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      llm-backend: main
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: thinking-budget
+      ports:
+        - protocol: TCP
+          port: 8080
