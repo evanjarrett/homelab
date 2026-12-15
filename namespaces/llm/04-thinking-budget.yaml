@@ -5,8 +5,10 @@
 # "adaptive" plus output_config.effort, "high" by default, and ignores
 # MAX_THINKING_TOKENS for models it doesn't know. This proxy adds the budget:
 #   low 2048, high 8192, xhigh 12000
-# Medium is left alone (Radiance maps it to off), and so is any request that
-# already carries a budget or turns thinking off.
+# Requests that think also get Qwen's sampling for thinking mode (model card:
+# temperature 1.0, top-p 0.95, top-k 20, no presence penalty), because Radiance's
+# defaults are the non-thinking preset. Anything the client sets itself wins.
+# Medium is left alone (Radiance maps it to off), and so is thinking turned off.
 #
 # Only llama.j5t.io (10-httproute.yaml) goes through here. In-cluster clients use
 # the llama-server Service directly and keep the server-wide cap. To bypass the
@@ -18,11 +20,13 @@ metadata:
   namespace: llm
 data:
   thinking_budget.py: |
-    """Sets a thinking budget from the request's effort level, in front of Radiance.
+    """Sets a thinking budget and sampling for requests that think, in front of Radiance.
 
     Radiance has one server-wide thinking cap and honours a budget in the request, but
     Claude Code sends only an effort (thinking "adaptive" + output_config.effort). This
-    proxy adds the matching budget and streams everything else through unchanged.
+    proxy adds the matching budget. Radiance's sampling defaults are Qwen's preset for
+    non-thinking mode, so requests that think also get Qwen's thinking preset. Whatever the
+    client sets itself wins, and everything else streams through unchanged.
     """
     import http.client
     import http.server
@@ -36,6 +40,8 @@ data:
     UPSTREAM = os.environ.get("UPSTREAM", "llama-server.llm.svc.cluster.local:8080")
     BUDGETS = {k.strip(): int(v) for k, v in
                (p.split("=") for p in os.environ.get("BUDGETS", "low=2048,high=8192,xhigh=12000").split(","))}
+    SAMPLING = json.loads(os.environ.get(
+        "THINKING_SAMPLING", '{"temperature":1.0,"top_p":0.95,"top_k":20,"presence_penalty":0.0}'))
     TIMEOUT = float(os.environ.get("UPSTREAM_TIMEOUT", "10800"))
     MAX_BODY = 256 * 1024 * 1024
     FLAT = ("thinking_token_budget", "thinking_budget", "thinking_budget_tokens", "reasoning_budget_tokens")
@@ -43,32 +49,43 @@ data:
            "upgrade", "content-length", "host", "expect"}
 
 
-    def add_budget(path, raw):
-        """Returns (body, effort, budget); the body is the original bytes unless a budget was added."""
+    def adjust(path, raw):
+        """Returns (body, effort, budget, sampled); the body is the original bytes if nothing was added."""
         path = path.split("?", 1)[0]
         if path not in ("/v1/messages", "/v1/chat/completions"):
-            return raw, None, None
+            return raw, None, None, False
         try:
             body = json.loads(raw)
-            thinking = body.get("thinking")
+            thinking = body.get("thinking") or {}
+            reasoning = body.get("reasoning") or {}
+            kwargs = body.get("chat_template_kwargs") or {}
             if path == "/v1/messages":
                 effort = (body.get("output_config") or {}).get("effort")
-                budget = BUDGETS.get(effort)
-                if budget is None or (thinking is not None and (
-                        thinking.get("type") not in ("adaptive", "enabled") or thinking.get("budget_tokens") is not None)):
-                    return raw, effort, None
-                body["thinking"] = {**(thinking or {"type": "adaptive"}), "budget_tokens": budget}
             else:
-                reasoning = body.get("reasoning") or {}
-                effort = body.get("reasoning_effort") or reasoning.get("effort")
-                budget = BUDGETS.get(effort)
-                if (budget is None or any(body.get(k) is not None for k in FLAT)
-                        or reasoning.get("max_tokens") is not None or (thinking or {}).get("budget_tokens") is not None):
-                    return raw, effort, None
-                body["thinking_token_budget"] = budget
-            return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(), effort, budget
+                effort = body.get("reasoning_effort") or reasoning.get("effort") or kwargs.get("reasoning_effort")
+            switches = (body.get("enable_thinking"), kwargs.get("enable_thinking"))
+            asked = thinking.get("type") in ("adaptive", "enabled") or True in switches
+            refused = thinking.get("type") in ("disabled", "between_tools") or False in switches
+            # An effort outside BUDGETS (medium, off, none) means no thinking, whatever else is set.
+            if refused or not (effort in BUDGETS or (effort is None and asked)):
+                return raw, effort, None, False
+
+            budget = BUDGETS.get(effort)
+            if (any(body.get(k) is not None for k in FLAT) or reasoning.get("max_tokens") is not None
+                    or thinking.get("budget_tokens") is not None):
+                budget = None
+            if budget is not None:
+                if path == "/v1/messages":
+                    body["thinking"] = {"type": "adaptive", **thinking, "budget_tokens": budget}
+                else:
+                    body["thinking_token_budget"] = budget
+            missing = {k: v for k, v in SAMPLING.items() if body.get(k) is None}
+            body.update(missing)
+            if budget is None and not missing:
+                return raw, effort, None, False
+            return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode(), effort, budget, bool(missing)
         except (ValueError, AttributeError, TypeError):
-            return raw, None, None  # malformed or unexpected: Radiance gives the proper error
+            return raw, None, None, False  # malformed or unexpected: Radiance gives the proper error
 
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -112,9 +129,12 @@ data:
             except ValueError:
                 self.close_connection = True
                 return self.reply(400, b"bad request body")
-            body, effort, budget = add_budget(self.path, raw) if self.command == "POST" else (raw, None, None)
-            if effort is not None:
-                print(f"effort={effort} budget={budget or 'unchanged'} path={self.path}", flush=True)
+            body, effort, budget, sampled = raw, None, None, False
+            if self.command == "POST":
+                body, effort, budget, sampled = adjust(self.path, raw)
+            if effort is not None or sampled:
+                print(f"effort={effort} budget={budget or 'unchanged'} "
+                      f"sampling={'thinking' if sampled else 'unchanged'} path={self.path}", flush=True)
             headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP}
             upstream, done = http.client.HTTPConnection(UPSTREAM, timeout=TIMEOUT), threading.Event()
             started = False
@@ -182,7 +202,7 @@ spec:
         app: thinking-budget
       annotations:
         # Restart when the code changes (bump by hand with the ConfigMap).
-        thinking-budget.j5t.io/code-rev: "1"
+        thinking-budget.j5t.io/code-rev: "2"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
