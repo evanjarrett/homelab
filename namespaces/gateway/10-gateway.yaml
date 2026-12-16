@@ -8,6 +8,11 @@ metadata:
     metallb.universe.tf/loadBalancerIPs: 192.168.3.1
 spec:
   gatewayClassName: istio
+  infrastructure:
+    parametersRef:
+      group: ""
+      kind: ConfigMap
+      name: jarrett-net-options
   listeners:
     - name: jarrettnet
       hostname: "*.jarrett.net"
