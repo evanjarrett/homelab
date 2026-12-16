@@ -113,6 +113,10 @@ spec:
           resources:
             requests:
               cpu: "8"
+              # gpu-memory-mib (80 GiB) is system RAM on Strix Halo, but the
+              # scheduler only counts requests, so without this .163 looks empty.
+              # Keep it above gpu-memory-mib. No memory limit on purpose.
+              memory: 100Gi
             limits:
               cpu: "16"
               amd.com/gpu: 1
