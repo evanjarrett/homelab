@@ -1,0 +1,12 @@
+# Overrides for the Service that Istio generates from the jarrett-net Gateway.
+# Local keeps the client source IP, so X-Forwarded-For carries the real client
+# instead of the announcing node's flannel address.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jarrett-net-options
+  namespace: gateway
+data:
+  service: |
+    spec:
+      externalTrafficPolicy: Local
