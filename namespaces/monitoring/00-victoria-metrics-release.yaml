@@ -445,7 +445,7 @@ spec:
               target_label: gpu
               replacement: "Arc Pro B50 (.162)"
             - source_labels: [node, chip]
-              regex: "talos-8yl-cms;.*0000:c3:00_0"
+              regex: "talos-8yl-cms;.*0000:c[0-9a-f]:00_0"
               target_label: gpu
               replacement: "Strix Halo (.163)"
             - source_labels: [node, __name__]
