@@ -104,8 +104,9 @@ data:
       provider: custom
       default: auto
       base_url: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
-      # The router has no auth; Hermes still wants a non-empty key.
-      api_key: none
+      # The router has no auth, but Hermes wants a key, and the Webapp refuses to chat
+      # ("No usable credentials found for custom") on placeholders like `none` or `dummy`.
+      api_key: no-auth-in-cluster
       # qwen (Qwen4-35B-A3B on llama.cpp): 1M shared KV pool, so one session can
       # reach the model's 1M native context.
       context_length: 1048576
@@ -136,7 +137,7 @@ data:
         provider: custom
         model: vision
         base_url: http://vllm-vision.llm.svc.cluster.local:8080/v1
-        api_key: none
+        api_key: no-auth-in-cluster
     # Same URL as model.base_url: Hermes matches provider entries to the active
     # endpoint by URL, so this only adds the opt-in conversation header (its
     # rotation-stable conversation key, also on auxiliary calls). The privacy
@@ -144,7 +145,7 @@ data:
     providers:
       llm-gateway:
         base_url: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
-        api_key: none
+        api_key: no-auth-in-cluster
         session_affinity_header: x-conversation-id
         # Long cold prefills: llama-server reads ~1000 tok/s at 26K falling to
         # ~480 tok/s at 211K and streams nothing until it's done, so Hermes's
