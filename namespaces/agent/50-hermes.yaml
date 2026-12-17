@@ -8,9 +8,8 @@
 #     key, via providers.llm-gateway.session_affinity_header) so the privacy gate
 #     (../llm/40-privacy-gate.yaml) can keep a conversation local once it saw
 #     personal data.
-#   - Runs `hermes gateway run` as the long-lived process. The gateway hosts the
-#     OpenAI-compatible API server on 0.0.0.0:8642 (Service `hermes`), which Open
-#     WebUI (60-open-webui.yaml) uses as its main "agent" connection, plus any
+#   - Runs `hermes gateway run` as the long-lived process. The gateway serves
+#     the Webapp on :9120 (Service `hermes`, https://jett.j5t.io) plus any
 #     messaging platforms enabled through the optional hermes-platforms Secret.
 #   - Tools run in-container (terminal.backend: local), as uid 10000, no caps.
 #   - All state (HERMES_HOME = /opt/data/hermes, see the migrate note below: config.yaml, .env, sessions, memory,
@@ -36,16 +35,13 @@
 #   If stage2 misbehaves, check `kubectl -n agent logs deploy/hermes` first.
 #
 # Secrets (HSM-synced, not in git):
-#   hermes-api-key     API_SERVER_KEY   required for the API server (>=16 chars,
-#                                       e.g. `openssl rand -hex 32`). Open WebUI
-#                                       reads the same Secret. While it's absent
-#                                       stage2 generates a key into /opt/data/.env
-#                                       (so the API server still starts, but Open
-#                                       WebUI can't authenticate until the Secret
-#                                       exists and the key in .env is removed).
 #   hermes-platforms   (optional) every key becomes an env var; see below.
 #   hermes-fastmail    (optional) FASTMAIL_* for the fastmail_jmap plugin below.
 #   hermes-dashboard   Webapp sign-in (jett.j5t.io); the pod won't start without it.
+#
+# API server: not configured, so stage2 generates a key into $HERMES_HOME/.env and it
+# listens on 127.0.0.1 only. Nothing in the cluster uses it since Open WebUI stopped
+# talking to Jett (2026-12-17); the Webapp on :9120 is the only network listener.
 #
 # Messaging platforms (all off unless their keys exist in hermes-platforms):
 #   Discord   DISCORD_BOT_TOKEN, DISCORD_ALLOWED_USERS (or DISCORD_ALLOWED_ROLES)
@@ -185,8 +181,7 @@ data:
       disabled: []
     # image_generate -> the in-cluster ComfyUI (plugin comfyui_image, ../llm/50-comfyui.yaml):
     # FLUX 3 Image Klein for text-to-image and edits; model: z-image-turbo for faster
-    # text-to-image. Images land in $HERMES_HOME/cache/generated/images and the API server
-    # inlines them into the reply (Open WebUI shows them under jett).
+    # text-to-image. Images land in $HERMES_HOME/cache/generated/images.
     image_gen:
       provider: comfyui
       comfyui:
@@ -386,24 +381,9 @@ spec:
               value: /opt/data/hermes
             - name: HERMES_GATEWAY_NO_SUPERVISE
               value: "1"
-            - name: API_SERVER_ENABLED
-              value: "true"
-            - name: API_SERVER_HOST
-              value: 0.0.0.0
-            - name: API_SERVER_PORT
-              value: "8642"
-            # Model id advertised on /v1/models (what Open WebUI lists).
-            - name: API_SERVER_MODEL_NAME
-              value: jett
             # web_search backend (pinned by web.search_backend in the seed config).
             - name: SEARXNG_URL
               value: http://searxng.agent.svc.cluster.local:8080
-            - name: API_SERVER_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-api-key
-                  key: API_SERVER_KEY
-                  optional: true
           envFrom:
             # Messaging platform credentials; see the header for the keys.
             - secretRef:
@@ -418,20 +398,18 @@ spec:
             - secretRef:
                 name: hermes-dashboard
           ports:
-            - name: api
-              containerPort: 8642
             - name: webapp
               containerPort: 9120
           readinessProbe:
             httpGet:
-              path: /health
-              port: api
+              path: /api/health
+              port: webapp
             periodSeconds: 10
             failureThreshold: 3
           livenessProbe:
             httpGet:
-              path: /health
-              port: api
+              path: /api/health
+              port: webapp
             initialDelaySeconds: 120   # first boot syncs skills / migrates config
             periodSeconds: 30
             failureThreshold: 5
@@ -457,40 +435,6 @@ spec:
             # s6/XDG runtime dirs the stage2 hook expects to create.
             - name: tmp
               mountPath: /tmp
-        # Read-only file server for $HERMES_HOME/cache/generated/images, so Open WebUI can show
-        # jett's generated images. Hermes's API server inlines MEDIA:<path> tags as images only
-        # in NON-streaming replies; Open WebUI streams, so it gets the bare path. Its global
-        # filter open-webui-functions/hermes_media_filter.py fetches the file from here, stores it
-        # as an Open WebUI file and links it. Cluster-internal only (no route); serves just this
-        # directory (http.server refuses paths outside it), and readiness does not depend on it.
-        - name: media
-          image: docker.io/nousresearch/hermes-agent:v1.0.3@sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              dir=/opt/data/hermes/cache/generated/images
-              while [ ! -d "$dir" ]; do sleep 10; done
-              exec /opt/hermes/.venv/bin/python -m http.server 8643 --bind 0.0.0.0 --directory "$dir"
-          ports:
-            - name: media
-              containerPort: 8643
-          resources:
-            requests:
-              cpu: 5m
-              memory: 32Mi
-            limits:
-              cpu: 200m
-              memory: 128Mi
-          volumeMounts:
-            - name: data
-              mountPath: /opt/data
-              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -517,12 +461,6 @@ spec:
   selector:
     app: hermes
   ports:
-    - name: http-api
-      port: 8642
-      targetPort: api
     - name: http-webapp
       port: 9120
       targetPort: webapp
-    - name: http-media
-      port: 8643
-      targetPort: media
