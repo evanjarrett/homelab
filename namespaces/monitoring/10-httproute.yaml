@@ -25,7 +25,70 @@ spec:
       namespace: gateway
   hostnames:
     - victoria.j5t.io
+  # Read-only on purpose: single-node VictoriaMetrics serves writes and
+  # delete_series on this same port with no auth, so only vmui and the query
+  # endpoints are routed. Anything else 404s at the gateway.
   rules:
-    - backendRefs:
-        - name: victoria-metrics-cluster-vmselect
-          port: 8481
+    - matches:
+        - path:
+            type: Exact
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /vmui/
+            statusCode: 302
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /vmui
+        - path:
+            type: PathPrefix
+            value: /prometheus/vmui
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/query
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/query_range
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/labels
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/label
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/series
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/metadata
+        - path:
+            type: PathPrefix
+            value: /prometheus/api/v1/status
+        - path:
+            type: PathPrefix
+            value: /api/v1/query
+        - path:
+            type: PathPrefix
+            value: /api/v1/query_range
+        - path:
+            type: PathPrefix
+            value: /api/v1/labels
+        - path:
+            type: PathPrefix
+            value: /api/v1/label
+        - path:
+            type: PathPrefix
+            value: /api/v1/series
+        - path:
+            type: PathPrefix
+            value: /api/v1/metadata
+        - path:
+            type: PathPrefix
+            value: /api/v1/status
+      backendRefs:
+        - name: victoria-metrics-server
+          port: 8428
