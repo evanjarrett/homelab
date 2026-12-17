@@ -88,6 +88,7 @@ spec:
             httpGet:
               path: /xrpc/_health
               port: http
+            timeoutSeconds: 5
           resources:
             limits:
               cpu: 300m
