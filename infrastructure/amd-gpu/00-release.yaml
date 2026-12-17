@@ -31,10 +31,18 @@ spec:
       selector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
     # AMD publishes these three images for amd64 only; on an arm64 node they
-    # crash-loop with "exec format error".
+    # crash-loop with "exec format error". controllerManager uses affinity, not
+    # nodeSelector, because the chart's upgrade hook Jobs run the same image and
+    # only inherit the affinity.
     controllerManager:
-      nodeSelector:
-        kubernetes.io/arch: amd64
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: kubernetes.io/arch
+                    operator: In
+                    values: ["amd64"]
     kmm:
       controller:
         nodeSelector:
