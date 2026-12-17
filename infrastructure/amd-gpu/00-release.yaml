@@ -30,3 +30,15 @@ spec:
     deviceConfig:
       selector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
+    # AMD publishes these three images for amd64 only; on an arm64 node they
+    # crash-loop with "exec format error".
+    controllerManager:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+    kmm:
+      controller:
+        nodeSelector:
+          kubernetes.io/arch: amd64
+      webhookServer:
+        nodeSelector:
+          kubernetes.io/arch: amd64
