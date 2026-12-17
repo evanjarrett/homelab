@@ -1,11 +1,8 @@
-# Open WebUI at https://chat.j5t.io — the chat front end for Hermes (Jett).
+# Open WebUI at https://chat.j5t.io — plain chats with the local models. Jett (Hermes)
+# is not in here: it has its own UI at jett.j5t.io (50-hermes.yaml).
 #
-# Connections (OpenAI-compatible, semicolon-separated, index-aligned):
-#   0  Hermes API server  http://hermes.agent.svc.cluster.local:8642/v1
-#      key = API_SERVER_KEY from Secret hermes-api-key. Lists one model, `jett`
-#      (API_SERVER_MODEL_NAME in 50-hermes.yaml): the agent, with tools + memory.
-#   1  Semantic router    http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
-#      no auth (dummy key). Plain chats with `auto` / `qwen` / `vision`.
+# Connection: the semantic router, http://llm-gateway-istio.llm.svc.cluster.local:8080/v1,
+# no auth (dummy key): `qwen` (default) / `auto` / `vision`.
 # RAG embeddings: vllm-embed (`embed`, Nemotron-3.5-Embed-1B, 2048-dim, since
 # 2026-12-08) through the OpenAI embedding engine. The model needs "query: " /
 # "passage: " prefixes (without them relevant and unrelated text score alike);
@@ -27,15 +24,13 @@
 #
 # Image: official ghcr.io/open-webui/open-webui, multi-arch (amd64+arm64),
 # pinned to tag + digest. Plain manifests instead of the Helm chart: the chart
-# drags in ollama/pipelines/redis toggles and wants both API keys in one
-# pre-joined Secret value; here the key list is built from env by $(VAR).
+# drags in ollama/pipelines/redis toggles.
 #
 # Non-root: the image defaults to root, but /app/backend/open_webui/static is
 # group-0 writable (OpenShift-style), so uid 1000 + gid 0 works; all writable
 # state is under DATA_DIR on the PVC. Upstream calls non-root "untested".
 #
 # Secrets (HSM-synced, not in git):
-#   hermes-api-key     API_SERVER_KEY    shared with 50-hermes.yaml
 #   open-webui-secret  WEBUI_SECRET_KEY  (optional) JWT/session signing key.
 #                      Absent -> start.sh generates one into the PVC
 #                      (WEBUI_SECRET_KEY_FILE), which is also fine.
@@ -101,12 +96,6 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
-            - name: HERMES_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-api-key
-                  key: API_SERVER_KEY
-                  optional: true
             - name: WEBUI_SECRET_KEY
               valueFrom:
                 secretKeyRef:
@@ -121,8 +110,6 @@ spec:
               value: /app/backend/data
             - name: WEBUI_URL
               value: https://chat.j5t.io
-            - name: WEBUI_NAME
-              value: Jett
             # --- auth ---
             - name: WEBUI_AUTH
               value: "true"
@@ -136,35 +123,23 @@ spec:
             - name: ENABLE_OPENAI_API
               value: "true"
             - name: OPENAI_API_BASE_URLS
-              value: "http://hermes.agent.svc.cluster.local:8642/v1;http://llm-gateway-istio.llm.svc.cluster.local:8080/v1"
+              value: "http://llm-gateway-istio.llm.svc.cluster.local:8080/v1"
             - name: OPENAI_API_KEYS
-              value: "$(HERMES_API_KEY);none"
-            # Connection 0 (Hermes) stays on Chat Completions. Responses mode
-            # (api_type: responses) does surface real function_call items, BUT with
-            # this Hermes + Open WebUI, OWUI buffers the /v1/responses stream and
-            # sends the browser nothing until late — long agent turns then time out
-            # client-side (~60s in iOS Safari) as "Load failed" (0 response bytes in
-            # 59s at the gateway). Chat Completions streams early and holds past
-            # 160s+ turns. Revisit Responses mode only with early-flush streaming
-            # verified end-to-end through the browser. First-boot only (persistent
-            # config); the live value is Admin > Connections.
-            - name: OPENAI_API_CONFIGS
-              value: '{"0":{"enable":true},"1":{"enable":true}}'
+              value: none
             - name: DEFAULT_MODELS
-              value: jett
+              value: qwen
             # Sends X-OpenWebUI-Chat-Id (plus X-OpenWebUI-User-Name/-Id/-Email/-Role)
-            # to both connections. The privacy gate (../llm/40-privacy-gate.yaml)
+            # to the connection. The privacy gate (../llm/40-privacy-gate.yaml)
             # keys its taint store on the chat id (hashed) and never forwards
             # client headers upstream. Plain env (env.py), not PersistentConfig:
             # takes effect on restart. Chat-id-only alternative: a per-connection
             # header {"X-OpenWebUI-Chat-Id": "{{CHAT_ID}}"} in Admin > Connections.
             - name: ENABLE_FORWARD_USER_INFO_HEADERS
               value: "true"
-            # Titles/tags/follow-ups go to qwen directly instead of spinning up a
-            # Hermes agent run (and a Hermes session) per background task.
+            # Titles/tags/follow-ups.
             - name: TASK_MODEL_EXTERNAL
               value: qwen
-            # Agent turns with many tool calls can run long.
+            # Long prompts and tool-using chats can run long.
             - name: AIOHTTP_CLIENT_TIMEOUT
               value: "1800"
             # --- RAG: embeddings via vllm-embed ---

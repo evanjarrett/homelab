@@ -8,9 +8,8 @@
 #     key, via providers.llm-gateway.session_affinity_header) so the privacy gate
 #     (../llm/40-privacy-gate.yaml) can keep a conversation local once it saw
 #     personal data.
-#   - Runs `hermes gateway run` as the long-lived process. The gateway hosts the
-#     OpenAI-compatible API server on 0.0.0.0:8642 (Service `hermes`), which Open
-#     WebUI (60-open-webui.yaml) uses as its main "agent" connection, plus any
+#   - Runs `hermes gateway run` as the long-lived process. The gateway serves
+#     the Webapp on :9120 (Service `hermes`, https://jett.j5t.io) plus any
 #     messaging platforms enabled through the optional hermes-platforms Secret.
 #   - Tools run in-container (terminal.backend: local), as uid 10000, no caps.
 #   - All state (HERMES_HOME = /opt/data/hermes, see the migrate note below: config.yaml, .env, sessions, memory,
@@ -36,15 +35,13 @@
 #   If stage2 misbehaves, check `kubectl -n agent logs deploy/hermes` first.
 #
 # Secrets (HSM-synced, not in git):
-#   hermes-api-key     API_SERVER_KEY   required for the API server (>=16 chars,
-#                                       e.g. `openssl rand -hex 32`). Open WebUI
-#                                       reads the same Secret. While it's absent
-#                                       stage2 generates a key into /opt/data/.env
-#                                       (so the API server still starts, but Open
-#                                       WebUI can't authenticate until the Secret
-#                                       exists and the key in .env is removed).
 #   hermes-platforms   (optional) every key becomes an env var; see below.
 #   hermes-fastmail    (optional) FASTMAIL_* for the fastmail_jmap plugin below.
+#   hermes-dashboard   Webapp sign-in (jett.j5t.io); the pod won't start without it.
+#
+# API server: not configured, so stage2 generates a key into $HERMES_HOME/.env and it
+# listens on 127.0.0.1 only. Nothing in the cluster uses it since Open WebUI stopped
+# talking to Jett (2026-12-17); the Webapp on :9120 is the only network listener.
 #
 # Messaging platforms (all off unless their keys exist in hermes-platforms):
 #   Discord   DISCORD_BOT_TOKEN, DISCORD_ALLOWED_USERS (or DISCORD_ALLOWED_ROLES)
@@ -103,8 +100,9 @@ data:
       provider: custom
       default: auto
       base_url: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
-      # The router has no auth; Hermes still wants a non-empty key.
-      api_key: none
+      # The router has no auth, but Hermes wants a key, and the Webapp refuses to chat
+      # ("No usable credentials found for custom") on placeholders like `none` or `dummy`.
+      api_key: no-auth-in-cluster
       # qwen (Qwen4-35B-A3B on llama.cpp): 1M shared KV pool, so one session can
       # reach the model's 1M native context.
       context_length: 1048576
@@ -135,7 +133,7 @@ data:
         provider: custom
         model: vision
         base_url: http://vllm-vision.llm.svc.cluster.local:8080/v1
-        api_key: none
+        api_key: no-auth-in-cluster
     # Same URL as model.base_url: Hermes matches provider entries to the active
     # endpoint by URL, so this only adds the opt-in conversation header (its
     # rotation-stable conversation key, also on auxiliary calls). The privacy
@@ -143,7 +141,7 @@ data:
     providers:
       llm-gateway:
         base_url: http://llm-gateway-istio.llm.svc.cluster.local:8080/v1
-        api_key: none
+        api_key: no-auth-in-cluster
         session_affinity_header: x-conversation-id
         # Long cold prefills: llama-server reads ~1000 tok/s at 26K falling to
         # ~480 tok/s at 211K and streams nothing until it's done, so Hermes's
@@ -183,8 +181,7 @@ data:
       disabled: []
     # image_generate -> the in-cluster ComfyUI (plugin comfyui_image, ../llm/50-comfyui.yaml):
     # FLUX 3 Image Klein for text-to-image and edits; model: z-image-turbo for faster
-    # text-to-image. Images land in $HERMES_HOME/cache/generated/images and the API server
-    # inlines them into the reply (Open WebUI shows them under jett).
+    # text-to-image. Images land in $HERMES_HOME/cache/generated/images.
     image_gen:
       provider: comfyui
       comfyui:
@@ -204,13 +201,22 @@ data:
     tools:
       connectors:
         enabled: false
+    # The Webapp (Hermes Desktop in a browser) at jett.j5t.io: sessions, tool calls and
+    # thinking rendered natively, which Open WebUI (OpenAI-compat) can't show. The gateway
+    # serves it itself; it replaced the deprecated `hermes dashboard` sidecar (2026-12-17).
+    # The non-loopback bind + public_url engage the sign-in (hermes-dashboard Secret).
+    webapp:
+      enabled: true
+      host: 0.0.0.0
+      port: 9120
+      public_url: https://jett.j5t.io
     # Below: live edits pulled back from config.yaml (Hermes wrote these).
     telemetry:
       shared_metrics:
         enabled: false
         send: false
         offer_version: 2
-    _config_version: 57
+    _config_version: 58
     mcp_servers:
       fastmail:
         url: https://api.fastmail.com/mcp
@@ -225,6 +231,8 @@ data:
       - hermes-mobile-app-connector
       - qqbot
       - weixin
+    voice:
+      voice_chat_mode: chained
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -373,24 +381,9 @@ spec:
               value: /opt/data/hermes
             - name: HERMES_GATEWAY_NO_SUPERVISE
               value: "1"
-            - name: API_SERVER_ENABLED
-              value: "true"
-            - name: API_SERVER_HOST
-              value: 0.0.0.0
-            - name: API_SERVER_PORT
-              value: "8642"
-            # Model id advertised on /v1/models (what Open WebUI lists).
-            - name: API_SERVER_MODEL_NAME
-              value: jett
             # web_search backend (pinned by web.search_backend in the seed config).
             - name: SEARXNG_URL
               value: http://searxng.agent.svc.cluster.local:8080
-            - name: API_SERVER_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: hermes-api-key
-                  key: API_SERVER_KEY
-                  optional: true
           envFrom:
             # Messaging platform credentials; see the header for the keys.
             - secretRef:
@@ -400,19 +393,23 @@ spec:
             - secretRef:
                 name: hermes-fastmail
                 optional: true
+            # Webapp sign-in: HERMES_DASHBOARD_BASIC_AUTH_USERNAME / _PASSWORD / _SECRET.
+            # Required: the gateway refuses the 0.0.0.0 Webapp bind without a sign-in.
+            - secretRef:
+                name: hermes-dashboard
           ports:
-            - name: api
-              containerPort: 8642
+            - name: webapp
+              containerPort: 9120
           readinessProbe:
             httpGet:
-              path: /health
-              port: api
+              path: /api/health
+              port: webapp
             periodSeconds: 10
             failureThreshold: 3
           livenessProbe:
             httpGet:
-              path: /health
-              port: api
+              path: /api/health
+              port: webapp
             initialDelaySeconds: 120   # first boot syncs skills / migrates config
             periodSeconds: 30
             failureThreshold: 5
@@ -438,105 +435,6 @@ spec:
             # s6/XDG runtime dirs the stage2 hook expects to create.
             - name: tmp
               mountPath: /tmp
-        # Hermes's own web UI (`hermes dashboard`) at jett.j5t.io — sessions,
-        # tool calls and thinking rendered natively, which Open WebUI (OpenAI-
-        # compat) can't show. A sidecar, not a second pod: the SQLite state is on
-        # one RWO volume, and a second pod sharing it risks a Longhorn attach
-        # deadlock; one pod = one attachment. The supervise loop keeps THIS
-        # container running no matter what, so the pod stays Ready and jett's
-        # gateway endpoint (8642) never drops because the dashboard is down: with
-        # no hermes-dashboard Secret it idles, and if the UI exits it retries.
-        # Auth is basic auth from that Secret (HERMES_DASHBOARD_BASIC_AUTH_* —
-        # env wins over config); the public bind + public_url engages the sign-in.
-        - name: dashboard
-          image: docker.io/nousresearch/hermes-agent:v1.0.6@sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              # Never exit: the pod's readiness (hence jett's endpoint) is tied to
-              # every container running, so idle/retry instead of crashing.
-              while true; do
-                if [ ! -f "$HERMES_HOME/config.yaml" ]; then
-                  echo "[dash] waiting for the gateway to seed $HERMES_HOME/config.yaml"; sleep 5; continue
-                fi
-                if [ -z "$HERMES_DASHBOARD_BASIC_AUTH_PASSWORD" ] && [ -z "$HERMES_DASHBOARD_BASIC_AUTH_PASSWORD_HASH" ]; then
-                  echo "[dash] hermes-dashboard Secret absent; idling. Provision it:"
-                  echo "[dash]   kubectl hsm create hermes-dashboard -n agent --interactive"
-                  echo "[dash] (keys: HERMES_DASHBOARD_BASIC_AUTH_USERNAME/_PASSWORD/_SECRET) then restart this pod."
-                  sleep 30; continue
-                fi
-                echo "[dash] starting Hermes dashboard on :9119"
-                /opt/hermes/.venv/bin/hermes dashboard --skip-build --host 0.0.0.0 --port 9119 --no-open \
-                  || echo "[dash] dashboard exited ($?); retrying in 30s"
-                sleep 30
-              done
-          env:
-            - name: HERMES_HOME
-              value: /opt/data/hermes
-            # The address the reverse proxy serves the UI at; with a non-loopback
-            # bind this engages the sign-in (so the UI is never open on the LAN).
-            - name: HERMES_DASHBOARD_PUBLIC_URL
-              value: https://jett.j5t.io
-          envFrom:
-            # HERMES_DASHBOARD_BASIC_AUTH_USERNAME / _PASSWORD / _SECRET.
-            # Absent -> the loop above idles instead of crashing the pod.
-            - secretRef:
-                name: hermes-dashboard
-                optional: true
-          ports:
-            - name: dash
-              containerPort: 9119
-          resources:
-            requests:
-              cpu: 50m
-              memory: 256Mi
-            limits:
-              cpu: "1"
-              memory: 1Gi
-          volumeMounts:
-            - name: data
-              mountPath: /opt/data
-            - name: dashboard-tmp
-              mountPath: /tmp
-        # Read-only file server for $HERMES_HOME/cache/generated/images, so Open WebUI can show
-        # jett's generated images. Hermes's API server inlines MEDIA:<path> tags as images only
-        # in NON-streaming replies; Open WebUI streams, so it gets the bare path. Its global
-        # filter open-webui-functions/hermes_media_filter.py fetches the file from here, stores it
-        # as an Open WebUI file and links it. Cluster-internal only (no route); serves just this
-        # directory (http.server refuses paths outside it), and readiness does not depend on it.
-        - name: media
-          image: docker.io/nousresearch/hermes-agent:v1.0.6@sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          command: ["/bin/sh", "-ec"]
-          args:
-            - |
-              dir=/opt/data/hermes/cache/generated/images
-              while [ ! -d "$dir" ]; do sleep 10; done
-              exec /opt/hermes/.venv/bin/python -m http.server 8643 --bind 0.0.0.0 --directory "$dir"
-          ports:
-            - name: media
-              containerPort: 8643
-          resources:
-            requests:
-              cpu: 5m
-              memory: 32Mi
-            limits:
-              cpu: 200m
-              memory: 128Mi
-          volumeMounts:
-            - name: data
-              mountPath: /opt/data
-              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -553,9 +451,6 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 2Gi
-        - name: dashboard-tmp
-          emptyDir:
-            sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service
@@ -566,12 +461,6 @@ spec:
   selector:
     app: hermes
   ports:
-    - name: http-api
-      port: 8642
-      targetPort: api
-    - name: http-dash
-      port: 9119
-      targetPort: dash
-    - name: http-media
-      port: 8643
-      targetPort: media
+    - name: http-webapp
+      port: 9120
+      targetPort: webapp
