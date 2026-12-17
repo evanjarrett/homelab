@@ -1,12 +1,12 @@
 # agent namespace
 
-Jett, the in-cluster assistant: Hermes Agent + Open WebUI.
+Jett, the in-cluster assistant (Hermes Agent, jett.j5t.io), and Open WebUI for plain chats with the local models (chat.j5t.io).
 
 | File | What |
 |---|---|
 | `30-rbac.yaml` | ServiceAccount `jett`: `edit` in `agent`, read across the cluster. Hermes runs as this SA too. |
 | `40-quota.yaml` | Namespace ceiling (8 CPU / 8Gi limits); Hermes + Open WebUI leave room to experiment. |
-| `50-hermes.yaml` | Hermes Agent gateway + API server (`hermes:8642`), state on PVC `hermes-data`. |
+| `50-hermes.yaml` | Hermes Agent gateway + Webapp (`hermes:9120`), state on PVC `hermes-data`. |
 | `51-hermes-fastmail-plugin.yaml` | GENERATED ConfigMap with the `fastmail_jmap` Hermes plugin (source: `hermes-plugins/fastmail_jmap/`). |
 | `52-hermes-comfyui-plugin.yaml` | GENERATED ConfigMap with the `comfyui_image` Hermes plugin: `image_generate` on the in-cluster ComfyUI (source: `hermes-plugins/comfyui_image/`; regenerate command in its header). |
 | `60-open-webui.yaml` | Open WebUI (`open-webui:8080`), state on PVC `open-webui-data`. |
@@ -17,35 +17,18 @@ Jett, the in-cluster assistant: Hermes Agent + Open WebUI.
 
 | Secret | Keys | Needed by |
 |---|---|---|
-| `hermes-api-key` | `API_SERVER_KEY` (>=16 chars, `openssl rand -hex 32`) | hermes, open-webui (required) |
+| `hermes-dashboard` | `HERMES_DASHBOARD_BASIC_AUTH_USERNAME`, `_PASSWORD`, `_SECRET` (Webapp sign-in) | hermes (required) |
 | `hermes-platforms` | optional: `DISCORD_BOT_TOKEN`, `DISCORD_ALLOWED_USERS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_USERS`, `SIGNAL_*`, `EMAIL_*` (see `50-hermes.yaml`) | hermes |
 | `hermes-fastmail` | optional: `FASTMAIL_API_TOKEN`, `FASTMAIL_ADDRESS`, `FASTMAIL_ALLOWED_USERS`, `FASTMAIL_AUTHSERV_ID`, `FASTMAIL_HOME_ADDRESS`, `FASTMAIL_SESSION_URL` (see "Emailing the agent") | hermes |
 | `open-webui-secret` | optional: `WEBUI_SECRET_KEY` | open-webui |
 
-Create `hermes-api-key` **before** the first deploy. Otherwise Hermes generates its
-own key into `/opt/data/.env` (which then wins over the env), and Open WebUI's
-connection key is wrong. Open WebUI also saves connection settings to its DB on
-first boot.
+Open WebUI saves connection settings to its DB on first boot; later env changes do nothing.
 
 ## History
 
 Jett ran on Letta (`letta-code`) until 2026-11-15, when it was retired along with
 `agent.j5t.io`, the `letta-ws-token` secret, PVC `letta-code-data` and the untracked
 Letta-era test objects. The old `agent-gateway` chat stack was removed the same day.
-
-## Seeing Hermes tool calls in Open WebUI
-
-Hermes reports tool activity as custom `event: hermes.tool.progress` SSE frames,
-which Open WebUI's plain OpenAI connection drops, so the `jett` model only shows
-the final answer. `open-webui-functions/hermes_pipe.py` is an Open WebUI Pipe that
-calls Hermes itself and turns those frames into live status lines
-("💻 terminal: hostname + 1 command" → "✓").
-
-Install (needs the Open WebUI admin account): Admin Panel → Functions → **+** →
-paste the file → Save → toggle it on. It shows up as **Jett (Hermes Agent)**. It
-reads the Hermes key from the pod's `OPENAI_API_KEYS`, so no valve needs setting.
-Optionally hide the raw `jett` model (Admin Panel → Settings → Models) to avoid
-two entries. Open WebUI keeps functions in its database: re-paste after edits.
 
 ## Emailing the agent (Fastmail JMAP plugin)
 
