@@ -11,7 +11,7 @@ Jett, the in-cluster assistant: Hermes Agent + Open WebUI.
 | `52-hermes-comfyui-plugin.yaml` | GENERATED ConfigMap with the `comfyui_image` Hermes plugin: `image_generate` on the in-cluster ComfyUI (source: `hermes-plugins/comfyui_image/`; regenerate command in its header). |
 | `60-open-webui.yaml` | Open WebUI (`open-webui:8080`), state on PVC `open-webui-data`. |
 | `70-searxng.yaml` | SearXNG (`searxng:8080`, cluster-internal): web_search for Hermes (`web.search_backend` pin) and Open WebUI (`open-webui-websearch/apply.py`). |
-| `20-httproute.yaml` | `chat.j5t.io` -> open-webui. |
+| `20-httproute.yaml` | `chat.j5t.io` -> open-webui, `jett.j5t.io` -> the Hermes Webapp (`hermes:9120`). |
 
 ## Secrets (HSM-synced into `agent`)
 
