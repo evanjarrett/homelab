@@ -1,5 +1,5 @@
 # Migrated v1 -> v2 (SPDK) data engine on 2026-06-16 via backup/restore.
-# v2 volumes only attach on v2-engine nodes; frigate's host (.161/talos-cgy-c3m)
+# v2 volumes only attach on v2-engine nodes; frigate's host (.161/talos-d3s-4ga)
 # already runs a v2 instance-manager, so the existing hostname/Coral pinning is unchanged.
 apiVersion: longhorn.io/v1beta2
 kind: Volume
