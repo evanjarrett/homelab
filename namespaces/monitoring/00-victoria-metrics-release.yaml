@@ -417,12 +417,12 @@ spec:
               target_label: instance
           # Friendly per-card label for the Intel Arc cards so the GPU dashboard
           # reads "Arc Pro B50" instead of a raw hwmon chip id. node-exporter's
-          # hwmon `chip` label embeds the card's PCI BDF (e.g. ...0000:03:00_0).
+          # hwmon `chip` label embeds the card's PCI BDF (e.g. ...0000:c3:00_0).
           # These replace the equivalent mapping the old xpumd job carried; BDFs
           # are stable for these fixed cards; update if a card is recabled.
           metric_relabel_configs:
             - source_labels: [chip]
-              regex: ".*0000:03:00_0"
+              regex: ".*0000:c3:00_0"
               target_label: card
               replacement: "Arc Pro B50"
             - source_labels: [chip]
@@ -437,7 +437,7 @@ spec:
             # matches the `gpu` label the llm-engines job sets, so the LLM Usage
             # dashboard can filter models and hardware together. Keep both in sync.
             - source_labels: [node, chip]
-              regex: "talos-cgy-c3m;.*0000:03:00_0"
+              regex: "talos-d3s-4ga;.*0000:c3:00_0"
               target_label: gpu
               replacement: "Arc Pro B50 (.161)"
             - source_labels: [node, chip]
@@ -477,7 +477,7 @@ spec:
             - source_labels: [__meta_kubernetes_pod_node_name]
               target_label: node
             - source_labels: [__meta_kubernetes_pod_node_name]
-              regex: talos-cgy-c3m
+              regex: talos-d3s-4ga
               target_label: gpu
               replacement: "Arc Pro B50 (.161)"
             - source_labels: [__meta_kubernetes_pod_node_name]
