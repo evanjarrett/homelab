@@ -390,6 +390,16 @@ spec:
             enabled: true
           snapshots:
             enabled: true
+          # porch: the doormat and the pavers inside the arch. The street and
+          # sidewalk show through the arch (delivery vans, passers-by), so
+          # alerts need an object in this zone. A person right at the door
+          # has their feet below the frame; the zone runs to the bottom edge
+          # so their box still lands in it.
+          zones:
+            porch:
+              coordinates: 0.05,0.85,0.1,0.72,0.37,0.65,0.6,0.63,0.64,0.8,0.66,1,0.12,1
+              inertia: 3
+              loitering_time: 0
           objects:
             track:
               - person
@@ -420,3 +430,4 @@ spec:
               labels:
                 - person
                 - package
+              required_zones: porch
