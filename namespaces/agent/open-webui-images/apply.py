@@ -4,7 +4,7 @@ Open WebUI persisted every image setting with its default on first boot, so env
 vars are ignored; this writes the values directly. Run inside the pod, then
 restart Open WebUI:
 
-  for f in flux3_t2i.json flux3_edit.json zimage_t2i.json image_prompt_template.txt apply.py; do
+  for f in flux3_t2i.json flux3_edit.json zimage_t2i.json ming_transparent_t2i.json image_prompt_template.txt apply.py; do
     kubectl -n agent cp namespaces/agent/open-webui-images/$f <open-webui pod>:/tmp/$f; done
   kubectl -n agent exec deploy/open-webui -- sh -c \
     'cd /app/backend && WEBUI_SECRET_KEY="$(cat data/.webui_secret_key)" python3 /tmp/apply.py'
@@ -59,14 +59,32 @@ zimg = normalize_image_connection({
         "workflow": wf("zimage_t2i"), "nodes": gen_nodes(),
     },
 })
+# Ming-Image 0.2 Design: native RGBA. 12 steps, w4a8 text encoder. Its transparency trigger
+# phrase is built into the workflow (node 11 prepends it), so the prompt goes to 11, not 4.
+ming = normalize_image_connection({
+    "id": "ming-transparent", "name": "Ming Design (transparent)", "type": "comfyui", "url": URL, "key": "",
+    "config": {
+        "enable": True, "auth_type": "none", "access_grants": PUBLIC, "size": "1024x1024",
+        "capabilities": {"image_generation": True, "image_edit": False},
+        "workflow": wf("ming_transparent_t2i"),
+        "nodes": [
+            {"type": "prompt", "key": "string_b", "node_ids": ["11"]},
+            # ModelSamplingFlux (7) derives its shift from the size.
+            {"type": "width", "key": "width", "node_ids": ["6", "7"]},
+            {"type": "height", "key": "height", "node_ids": ["6", "7"]},
+            {"type": "n", "key": "batch_size", "node_ids": ["6"]},
+            {"type": "seed", "key": "seed", "node_ids": ["8"]},
+        ],
+    },
+})
 values = {
-    "images.connections": [flux, zimg],
+    "images.connections": [flux, zimg, ming],
     "image_generation.enable": True,
     "image_generation.default_model": get_image_model_ref("flux3-klein", ""),
     # The task model (TASK_MODEL_EXTERNAL=qwen -> Radiance) writes the image prompt
     # from the chat using BFL's FLUX 3 upsampler instructions.
     "image_generation.prompt.enable": True,
-    "task.image.prompt_template": open("/tmp/image_prompt_template.txt").read(),
+    "system_model.image.prompt_template": open("/tmp/image_prompt_template.txt").read(),
     "images.edit.enable": True,
     "images.edit.default_model": get_image_model_ref("flux3-klein", ""),
 }

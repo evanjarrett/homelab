@@ -11,6 +11,10 @@
 #     euler/simple, ModelSamplingFlux shift log(16).
 #   - Z-Image-Turbo (Apache 2.0, no strings): fallback. 8 steps, cfg 1,
 #     res_multistep/simple, ModelSamplingAuraFlow shift 3.
+#   - Ming-Image 0.2 Design (MIT, added 2026-12-22): stickers, icons and text-heavy
+#     graphics as RGBA with a real alpha channel (FLUX and Z-Image are RGB only).
+#     12 steps, cfg 1, euler/simple, ModelSamplingFlux 1.15/0.5. The w4a8 text
+#     encoder (12.8 GB) is used because the int8 one (19.5 GB) exceeds the card.
 # Measured at 1024x1024 (warm): FLUX 3 ~12.5 s, ~21.5 s with the upsampler;
 # Z-Image ~10 s. The card sits at its 70 W power cap while sampling.
 # The upsampler stays on this card rather than the B50 (vllm-vision, same
@@ -117,6 +121,10 @@ spec:
                 comfyui/diffusion_models/z_image_turbo_int8_convrot.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors
                 comfyui/text_encoders/qwen_3_4b_fp8_mixed.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors
                 comfyui/vae/zimage_ae.safetensors https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors
+                # Ming-Image 0.2 Design (MIT)
+                comfyui/diffusion_models/ming_image_0.2_design_int8_convrot.safetensors https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/diffusion_models/ming_image_0.2_design_int8_convrot.safetensors
+                comfyui/text_encoders/ming_image_0.2_ling_mini_2.0_w4a8.safetensors https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/text_encoders/ming_image_0.2_ling_mini_2.0_w4a8.safetensors
+                comfyui/vae/ming_image_vae_bf16.safetensors https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/vae/ming_image_vae_bf16.safetensors
           volumeMounts:
             - name: models
               mountPath: /nfs
