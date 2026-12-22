@@ -33,11 +33,17 @@ from open_webui.models.users import Users
 DB = "/app/backend/data/webui.db"
 PUBLIC = [{"principal_type": "user", "principal_id": "*", "permission": "read"}]
 
+# v0.14.1 merged edit_image into generate_image (image_urls). Measured 2026-12-22 on a real
+# failed chat, with the exact tool list (33 tools, image + memory toggles on): the previous text
+# got a tool call 10/12 times on the first message and 5/12 after an earlier refusal in the chat;
+# this one 31/32 and 17/20. Temperature 0.3 and a "you have a working generator" wording were worse.
 IMAGE_RULE = (
-    "When the user asks you to create, draw, generate or show an image, picture, photo, "
-    "illustration or artwork, you MUST call the generate_image tool (or edit_image to change an "
-    "existing image). You cannot produce images any other way. Never describe an image as "
-    "generated unless generate_image returned success in this turn."
+    "When the user asks you to create, draw, generate, show or edit an image, picture, photo, "
+    "illustration or artwork, call the generate_image tool. To change an existing image, pass its "
+    "URL in image_urls. You cannot produce images any other way. The image service is working: "
+    "never say it is unavailable unless generate_image returned an error in this turn, and never "
+    "describe an image as generated unless generate_image returned success in this turn. If an "
+    "earlier reply in this chat said images are unavailable, that was wrong; call the tool."
 )
 
 OVERRIDES = {
