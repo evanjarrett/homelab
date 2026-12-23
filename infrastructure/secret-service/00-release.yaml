@@ -12,13 +12,16 @@ spec:
         kind: HelmRepository
         name: secret-service-helmrepo
         namespace: flux-system
-      version: 0.3.2
+      version: 0.4.0
   interval: 2h
   install:
     createNamespace: true
     remediation:
       retries: 3
   values:
+    # buoy.cr needs a login even to pull. The secret comes from the HSM.
+    imagePullSecrets:
+      - name: atcr-login
     podSecurityContext:
       runAsNonRoot: true
       seccompProfile:

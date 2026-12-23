@@ -99,6 +99,10 @@ spec:
           secretType: "kubernetes.io/dockerconfigjson"
           namespace: precinct-atlas
           syncInterval: 300
+        - name: atcr-login
+          secretType: "kubernetes.io/dockerconfigjson"
+          namespace: secret-service
+          syncInterval: 300
         - name: hermes-fastmail
           namespace: agent
           syncInterval: 300
