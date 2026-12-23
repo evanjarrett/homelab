@@ -5,7 +5,7 @@ metadata:
   namespace: gateway
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
-    metallb.universe.tf/loadBalancerIPs: 192.168.3.1
+    metallb.universe.tf/loadBalancerIPs: ${VIP_PREFIX}.1
 spec:
   gatewayClassName: istio
   infrastructure:

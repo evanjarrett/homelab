@@ -61,6 +61,12 @@ spec:
         - name: knotdns-init-storage
           namespace: knotdns
           syncInterval: 300
+        # Addresses that Flux fills into the manifests under namespaces/ (see
+        # clusters/homelab/namespaces.yaml). Keys: VIP_PREFIX, LAN_CIDR.
+        # Not for credentials: the values end up in ordinary objects.
+        - name: cluster-vars
+          namespace: flux-system
+          syncInterval: 300
         - name: endpoints
           namespace: proxy
           syncInterval: 300

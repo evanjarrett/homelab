@@ -96,6 +96,8 @@ data:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled # has its own ${...}
   name: talos-log-receiver
   namespace: monitoring
 spec:
@@ -215,7 +217,7 @@ metadata:
   name: talos-log-receiver
   namespace: monitoring
   annotations:
-    metallb.universe.tf/loadBalancerIPs: 192.168.3.3
+    metallb.universe.tf/loadBalancerIPs: ${VIP_PREFIX}.3
 spec:
   type: LoadBalancer
   # Cluster (not Local): Talos ships logs from the host network to the MetalLB

@@ -18,3 +18,10 @@ patches:
     - op: add
       path: /spec/replicas
       value: 0
+- target:
+    kind: Deployment
+    name: kustomize-controller
+  patch: |
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --feature-gates=StrictPostBuildSubstitutions=true

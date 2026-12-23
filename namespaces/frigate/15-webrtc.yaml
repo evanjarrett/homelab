@@ -4,7 +4,7 @@ metadata:
   name: frigate-webrtc
   namespace: frigate
   annotations:
-    metallb.universe.tf/loadBalancerIPs: 192.168.3.14
+    metallb.universe.tf/loadBalancerIPs: ${VIP_PREFIX}.14
 spec:
   type: LoadBalancer
   # WebRTC needs the client's media to reach a single, stable IP. go2rtc
