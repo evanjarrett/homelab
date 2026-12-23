@@ -96,6 +96,8 @@ spec:
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled # has its own ${...}
   name: victoria-metrics-agent-helmrelease
   namespace: monitoring
 spec:

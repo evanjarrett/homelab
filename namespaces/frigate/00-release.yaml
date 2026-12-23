@@ -221,7 +221,7 @@ spec:
             - rtsp://admin:{FRIGATE_DOORBELL_PASSWORD}@{FRIGATE_CAMERA_DOORBELL}:554/Preview_01_sub
         webrtc:
           candidates:
-            - 192.168.3.14:8555
+            - ${VIP_PREFIX}.14:8555
       record:
         enabled: true
       ffmpeg:
