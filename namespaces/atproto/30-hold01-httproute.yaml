@@ -1,7 +1,7 @@
 # Ingress for hold01.atcr.io.
 #
 # Kept as its own file rather than folded into 10-httproute.yaml: that file is
-# pds-tls-route, which is PDS-specific (jarrett.app / pds.j5t.io) and moves on
+# pds-tls-route, which is PDS-specific (jarrett.app) and moves on
 # the PDS's lifecycle. hold01 is a separate application on a separate domain,
 # so a 30- file groups it with 30-hold01.yaml and lets the whole service be
 # added, moved or removed as one unit without touching the PDS's route.
