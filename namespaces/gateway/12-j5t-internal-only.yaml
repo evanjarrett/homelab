@@ -1,6 +1,6 @@
 # *.j5t.io is for the home network and headscale only.
 #
-# Its DNS records point at 192.168.3.1, but that does not keep anyone out: the
+# Its DNS records point at the gateway's LAN address, but that does not keep anyone out: the
 # router forwards public 443 to this same gateway for jarrett.net, and the
 # gateway picks the site by name. A client that connects to the public address
 # and asks for longhorn.j5t.io got Longhorn (seen from outside, 2026-12-23).

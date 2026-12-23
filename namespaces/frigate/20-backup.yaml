@@ -13,7 +13,7 @@
 # spec.suspend to false to arm it.
 #
 # PREREQUISITE: a dedicated dataset Pool-1.18.6/backup/frigate, NFS-exported on
-# LAN_IP and writable by the cluster with root mapped to root (maproot=root).
+# TrueNAS and writable by the cluster with root mapped to root (maproot=root).
 # Kept separate from Time-Machine/desktop backups (and quota-able for recordings).
 # Still under .../backup, so TrueCloud task #2 sweeps it to Storj unchanged.
 ---

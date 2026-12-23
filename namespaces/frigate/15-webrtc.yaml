@@ -8,7 +8,7 @@ metadata:
 spec:
   type: LoadBalancer
   # WebRTC needs the client's media to reach a single, stable IP. go2rtc
-  # advertises 192.168.3.14:8555 as its ICE candidate (see go2rtc.webrtc
+  # advertises this Service's IP as its ICE candidate (see go2rtc.webrtc
   # in 00-release.yaml), so that IP must answer on 8555 for both UDP
   # (preferred) and TCP (fallback when UDP is blocked). k8s 1.36 + MetalLB
   # 0.16 support a single mixed-protocol Service, so no second Service or

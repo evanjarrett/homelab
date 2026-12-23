@@ -1,5 +1,5 @@
 # NVIDIA device plugin: advertises nvidia.com/gpu on nodes with an NVIDIA card
-# (today the RTX 2000 Ada in the Altra, .164).
+# (today the RTX 2000 Ada in the Altra).
 #
 # Talos provides the driver and container toolkit as system extensions
 # (nvidia-open-gpu-kernel-modules-production, nvidia-container-toolkit-production)

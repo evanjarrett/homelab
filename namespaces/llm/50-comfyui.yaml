@@ -1,4 +1,4 @@
-# ComfyUI image generation on the RTX 2000 Ada (16 GB) in the Altra (.164).
+# ComfyUI image generation on the RTX 2000 Ada (16 GB) in the Altra (talos-e92-dy7).
 #
 # Models (chosen 2026-12-08 for commercial use on a website; FLUX.2 klein 9B was
 # dropped because its Non-Commercial License forbids that):

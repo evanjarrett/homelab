@@ -1,4 +1,4 @@
-# Radiance: the main LLM server on the Strix Halo (.163), in place of
+# Radiance: the main LLM server on the Strix Halo (talos-8yl-cms), in place of
 # llama-server (00-llama-server.yaml, kept at replicas 0 as the fallback).
 #
 # Radiance (codeberg.org/StillDeadcode/radiance) is a C++/HIP engine for AMD GPUs
@@ -17,7 +17,7 @@
 #     op hc_write_read). kyuz0's build of the same 2.6.0 commit works: pinned below.
 #   - The model loads from NFS (llama-models, ~0.3 GB/s, ~2 min load). Loading
 #     it from the node-local Longhorn V2 cache (llama-model-cache) at ~2 GB/s
-#     killed spdk_tgt on .163 on 2026-12-06 and again on 2026-12-12: every V2
+#     killed spdk_tgt on this node on 2026-12-06 and again on 2026-12-12: every V2
 #     volume on the node dropped, and the load failed with "staged weight(s)
 #     were never delivered". The llama-server fallback still uses the cache.
 #   - Hermes sends reasoning_effort "medium", which the Qwen4 template refuses
@@ -88,7 +88,7 @@ spec:
       nodeSelector:
         feature.node.kubernetes.io/custom-amd.gpu: "true"
       # The init container that filled the node-local Longhorn cache is gone:
-      # loading the .rad from the V2 cache volume killed spdk_tgt on .163 twice
+      # loading the .rad from the V2 cache volume killed spdk_tgt on this node twice
       # (2026-12-06 and 2026-12-12), and each time every V2 volume with a replica
       # there dropped. Radiance now reads straight from NFS (~2 min load).
       containers:
@@ -114,7 +114,7 @@ spec:
             requests:
               cpu: "8"
               # gpu-memory-mib (80 GiB) is system RAM on Strix Halo, but the
-              # scheduler only counts requests, so without this .163 looks empty.
+              # scheduler only counts requests, so without this the node looks empty.
               # Keep it above gpu-memory-mib. No memory limit on purpose.
               memory: 100Gi
             limits:
