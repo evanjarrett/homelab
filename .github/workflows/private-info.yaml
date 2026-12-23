@@ -1,0 +1,24 @@
+# Second line of defence behind .githooks: catches commits made without them.
+name: private-info
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # After a force-push the old tip is gone: check only the newest commit.
+          git merge-base --is-ancestor "$BASE" "$HEAD" 2>/dev/null || git merge-base "$BASE" "$HEAD" >/dev/null 2>&1 || BASE="$HEAD~1"
+          python3 hack/check-private-info.py --range "$BASE..$HEAD"

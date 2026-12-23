@@ -43,6 +43,19 @@ flux get kustomizations -A
 The secret must exist **before** the GitRepository reconciles, since
 `gotk-sync.yaml` already sets `spec.provider: github`.
 
+## Keeping private details out
+
+This repo is public. After cloning, turn on the hooks once:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+They stop commits that add a specific `192.168.x.x` address, a public IP or a
+Claude session link. GitHub Actions runs the same check on pull requests and on
+`main`. Use `${VIP_PREFIX}.<n>`, `${LAN_CIDR}` or an HSM secret instead. For a
+false positive, put `allow-ip` in a comment on that line.
+
 ## Rotating the App private key
 
 ```bash
