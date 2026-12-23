@@ -13,7 +13,7 @@ spec:
         kind: HelmRepository
         name: hsm-secrets-helmrepo
         namespace: flux-system
-      version: 0.12.2
+      version: 0.12.4
   interval: 5m
   install:
     createNamespace: true
@@ -38,17 +38,13 @@ spec:
                 value:
                   - name: atcr-login
   values:
-    # Built by Tangled CI. The chart is still 0.12.2 from GitHub Pages; 0.12.4 differs
-    # only in its version number.
+    # Built by Tangled CI. The chart defaults to ghcr.io; the tag follows the chart version.
     image:
       repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
-      tag: v0.12.4
     discoveryImage:
       repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
-      tag: v0.12.4
     agentImage:
       repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
-      tag: v0.12.4
     hsmdevice:
       enabled: true
       devices:

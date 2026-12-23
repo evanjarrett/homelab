@@ -67,8 +67,8 @@
       "automerge": false
     },
     {
-      "description": "Private, self-built images on atcr.io (no Renovate creds; custom tag schemes) — don't track. Only versioned tags trigger lookups; :latest images (e.g. git-summarizer) never complained because Renovate skips them.",
-      "matchPackageNames": ["atcr.io/**"],
+      "description": "Private, self-built images and charts on atcr.io and buoy.cr (no Renovate creds; custom tag schemes) — don't track. Only versioned tags trigger lookups; :latest images (e.g. git-summarizer) never complained because Renovate skips them.",
+      "matchPackageNames": ["atcr.io/**", "buoy.cr/**", "hsm-secrets-operator"],
       "enabled": false
     }
   ],
