@@ -122,9 +122,13 @@ spec:
               path: /
               port: http
             periodSeconds: 10
+          # A page, not only the port: a map stuck at the memory limit hung the board
+          # with its port still open (2026-12-23).
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /
               port: http
+            timeoutSeconds: 5
             initialDelaySeconds: 600   # leaves time to load tickets on a first deploy
             periodSeconds: 30
             failureThreshold: 5
