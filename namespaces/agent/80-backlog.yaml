@@ -1,0 +1,183 @@
+# Backlog.md: the ticket board at https://backlog.j5t.io, one folder per project
+# under /data/tickets on the PVC. That volume is the ONLY copy of the tickets
+# (Longhorn's nightly backup covers it). This repo is public and the tickets are
+# not: never commit ticket contents here.
+#
+# People use the page. Agents (Claude Code on the workstation, Hermes) use the
+# `backlog` command in backlog/backlog.sh, which runs the CLI in this pod through
+# `kubectl exec`, so everyone works on the same files and file locks.
+#
+# No sign-in: Backlog.md has none, and whoever opens the page can edit tickets and
+# settings, which includes commands that run in this container on a status change.
+# So it stays behind the *.j5t.io home-network rule (../gateway/12-j5t-internal-only.yaml)
+# and the pod gets no service account token.
+#
+# Host check: Backlog.md answers only to the hostname it is told to listen on, and
+# refuses writes whose Origin is another site. hostAliases makes backlog.j5t.io
+# resolve to 0.0.0.0 inside the pod, so it listens on every address under that name.
+# It compares Origin with http://, because TLS ends at the gateway; the first route
+# rule rewrites exactly our own https origin and nothing else, so the check still
+# stops other sites.
+#
+# amd64 only: Groma's scanner plugins (/data/home/.groma) were copied from amd64.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backlog-data
+  namespace: agent
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-v2
+  resources:
+    requests:
+      storage: 3Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backlog
+  namespace: agent
+spec:
+  replicas: 1
+  # Files on an RWO volume -> never two pods at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: backlog
+  template:
+    metadata:
+      labels:
+        app: backlog
+    spec:
+      nodeSelector:
+        storage.longhorn-v2: "true"
+        kubernetes.io/arch: amd64
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      hostAliases:
+        - ip: "0.0.0.0"
+          hostnames: ["backlog.j5t.io"]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # Both tools are single binaries published on npm. To upgrade: change the
+        # version and the sha256 of the binary inside the package.
+        - name: tools
+          image: &image docker.io/library/buildpack-deps:trixie-scm@sha256:89616a31658cb4824ce7265ae639c9240d91662ac28a88538e644b5ae277e02f
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          command: ["/bin/bash", "-euc"]
+          args:
+            - |
+              mkdir -p /data/bin /data/home /data/tickets/seamark
+              get() { # name version sha256
+                if echo "$3  /data/bin/$1" | sha256sum -c - >/dev/null 2>&1; then echo "$1 $2 present"; return; fi
+                curl -fsSL "https://registry.npmjs.org/$1.md-linux-x64/-/$1.md-linux-x64-$2.tgz" \
+                  | tar -xz -O "package/$1" > "/data/bin/$1.tmp"
+                echo "$3  /data/bin/$1.tmp" | sha256sum -c -
+                chmod 0755 "/data/bin/$1.tmp" && mv "/data/bin/$1.tmp" "/data/bin/$1"
+              }
+              get backlog 2.0.5 ed3b943e07c104ffa409454c5976ed56b48a0e8dd7bbcc1042d790803e40aa4c
+              get groma 1.0.0 1c50b3d952e9f6d66086096f9b75c6b9fe33ffc8019ff42f054b7a1a7438877b
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          volumeMounts: &mounts
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: backlog
+          image: *image
+          securityContext: *locked
+          workingDir: /data/tickets/seamark
+          env:
+            - name: HOME
+              value: /data/home
+            - name: PATH
+              value: /data/bin:/usr/local/bin:/usr/bin:/bin
+          command: ["/bin/bash", "-euc"]
+          args:
+            - |
+              until [ -f backlog/config.yml ]; do echo "no tickets in $PWD yet"; sleep 5; done
+              exec backlog browser --no-open --non-interactive --host backlog.j5t.io --port 6420
+          ports:
+            - name: http
+              containerPort: 6420
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 600   # leaves time to load tickets on a first deploy
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { cpu: "1", memory: 1Gi }   # the map scan peaked at 300Mi
+          volumeMounts: *mounts
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: backlog-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backlog
+  namespace: agent
+spec:
+  selector:
+    app: backlog
+  ports:
+    - name: http
+      port: 6420
+      targetPort: http
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: backlog-tls-route
+  namespace: agent
+spec:
+  parentRefs:
+    - name: jarrett-net
+      namespace: gateway
+  hostnames:
+    - backlog.j5t.io
+  rules:
+    # Our own page's writes and WebSocket: see "Host check" above.
+    - matches:
+        - path: { type: PathPrefix, value: / }
+          headers:
+            - { name: Origin, value: "https://backlog.j5t.io" }
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - { name: Origin, value: "http://backlog.j5t.io" }
+      backendRefs:
+        - name: backlog
+          port: 6420
+    - backendRefs:
+        - name: backlog
+          port: 6420
