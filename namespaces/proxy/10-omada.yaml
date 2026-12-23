@@ -1,5 +1,5 @@
-# Omada controller = Hot-Standby Backup pair on the Pi 5s (pi5-1 .0.22 primary,
-# pi5-2 .0.23 secondary; both serve the UI/API and accept changes). Defined here
+# Omada controller = Hot-Standby Backup pair on the Pi 5s (pi5-1 primary,
+# pi5-2 secondary; both serve the UI/API and accept changes). Defined here
 # instead of the secret-service `endpoints` secret because that only supports one
 # address per name.
 apiVersion: v1

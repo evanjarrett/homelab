@@ -40,7 +40,7 @@
 
 ### Backup & Disaster Recovery
 - [x] **Longhorn PVC Backups** - ✅ COMPLETED
-  - Configured Longhorn backups to TrueNAS (NFS) at 192.168.1.100
+  - Configured Longhorn backups to TrueNAS (NFS)
   - Daily automatic backups at 2 AM with 3-day retention
   - Multiple completed backups verified (ranging from 54MB to 8.2GB)
   - Architecture: Longhorn → TrueNAS → Storj (via TrueNAS)
