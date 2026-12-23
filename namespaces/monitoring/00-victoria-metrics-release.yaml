@@ -107,7 +107,7 @@ spec:
         kind: HelmRepository
         name: victoria-metrics-helmrepo
         namespace: flux-system
-      version: 0.54.0
+      version: 0.55.0
   interval: 2h
   # Three pods restart in turn, each reattaching a Longhorn volume. The default 5m
   # timed out on 2026-12-10 and left the release failed though the pods came up.
