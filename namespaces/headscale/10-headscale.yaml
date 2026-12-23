@@ -39,8 +39,9 @@ data:
         stun_listen_addr: "0.0.0.0:3478"
         private_key_path: /var/lib/headscale/derp_server_private.key
         automatically_add_embedded_derp_region: true
-        # Public IP advertised for the STUN endpoint (WAN UDP 3478 -> 192.168.3.15).
-        ipv4: PUBLIC_IP
+        # ipv4 (the public STUN address) comes from the HSM secret through
+        # HEADSCALE_DERP_SERVER_IPV4. Tailnet clients need it: split DNS sends
+        # this hostname to the gateway, which does not serve STUN.
       # Empty -> do NOT pull Tailscale's public DERP map. Embedded region only.
       urls: []
       paths: []
@@ -60,7 +61,7 @@ data:
       base_domain: tailnet.jarrett.net
       override_local_dns: false
       search_domains: []
-      # Split DNS: only these internal zones resolve via knotdns (192.168.3.2,
+      # Split DNS: only these internal zones resolve via knotdns (its LAN address,
       # reachable over the tunnel through the subnet router). Everything else
       # stays on the client's own resolver — knotdns is authoritative-only and
       # can't do general recursion.
@@ -164,6 +165,13 @@ spec:
           image: ghcr.io/juanfont/headscale:v0.29.9
           imagePullPolicy: IfNotPresent
           args: ["serve"]
+          env:
+            - name: HEADSCALE_DERP_SERVER_IPV4
+              valueFrom:
+                secretKeyRef:
+                  name: headscale
+                  key: DERP_IPV4
+                  optional: true # headscale still starts without it
           ports:
             - containerPort: 8080
               name: http
@@ -235,7 +243,7 @@ spec:
       protocol: TCP
 ---
 # STUN must be publicly reachable over UDP for NAT traversal. Dedicated MetalLB
-# IP; forward WAN UDP 3478 -> 192.168.3.15 on the router.
+# IP; forward WAN UDP 3478 to it on the router.
 apiVersion: v1
 kind: Service
 metadata:

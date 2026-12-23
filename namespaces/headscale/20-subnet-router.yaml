@@ -51,9 +51,9 @@ spec:
       storage: 256Mi
   volumeName: pvc-headscale-router-state
 ---
-# Tailscale node running as a subnet router: advertises LAN_SUBNET into the
+# Tailscale node running as a subnet router: advertises the home LAN into the
 # tailnet so roaming clients reach the whole LAN. We already proved a pod on
-# this cluster can reach LAN_IP, so the kernel-mode router + its own
+# this cluster can reach the router, so the kernel-mode router + its own
 # masquerade forwards tailnet traffic onto the LAN.
 apiVersion: apps/v1
 kind: Deployment
@@ -88,7 +88,7 @@ spec:
                   name: headscale
                   key: TS_AUTHKEY
             # --accept-routes so this router can reach back to subnets advertised
-            # by other nodes (e.g. the GL-MT3000 travel router's LAN_SUBNET),
+            # by other nodes (e.g. the GL-MT3000 travel router's LAN),
             # making downstream-device-to-home (site-to-site) routing work.
             - name: TS_EXTRA_ARGS
               value: "--login-server=https://headscale.jarrett.net --accept-routes"

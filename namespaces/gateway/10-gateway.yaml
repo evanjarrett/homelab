@@ -132,7 +132,7 @@ spec:
     # The gateway-level cert-manager.io/cluster-issuer annotation makes
     # cert-manager's gateway-shim provision the hold01-atcr-io-tls Secret from
     # this listener's hostname. That needs the ACME challenge for
-    # hold01.atcr.io to resolve to this gateway (192.168.3.1 via MetalLB),
+    # hold01.atcr.io to resolve to this gateway (via MetalLB),
     # i.e. public DNS for hold01.atcr.io must be cut over BEFORE the
     # certificate can issue. Expect the listener to sit Programmed=False until
     # then.
