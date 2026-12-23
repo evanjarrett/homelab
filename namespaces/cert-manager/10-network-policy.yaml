@@ -39,7 +39,7 @@ spec:
   # kube-apiserver (controller, cainjector, webhook, startupapicheck)
   - to:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 6443
@@ -72,7 +72,7 @@ spec:
   # or every cert-manager CR write fails).
   - from:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 10250

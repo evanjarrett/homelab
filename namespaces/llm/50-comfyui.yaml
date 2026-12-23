@@ -46,6 +46,8 @@ spec:
 apiVersion: v1
 kind: ConfigMap
 metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled # has its own ${...}
   name: comfyui-config
   namespace: llm
 data:

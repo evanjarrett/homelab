@@ -5,6 +5,7 @@ metadata:
   namespace: flux-system
 spec:
   interval: 10m
+  retryInterval: 1m
   path: ./namespaces
   prune: true
   dependsOn:
@@ -12,3 +13,12 @@ spec:
   sourceRef:
     kind: GitRepository
     name: flux-system
+  # Fills in ${VIP_PREFIX} and ${LAN_CIDR}, so no addresses live in this public
+  # repo. The secret comes from the HSM (infrastructure/hsm-secrets-operator).
+  # Strict mode (flux-system/kustomization.yaml) stops on an unknown variable.
+  # An object with its own shell ${...} needs the annotation
+  # kustomize.toolkit.fluxcd.io/substitute: disabled
+  postBuild:
+    substituteFrom:
+      - kind: Secret
+        name: cluster-vars

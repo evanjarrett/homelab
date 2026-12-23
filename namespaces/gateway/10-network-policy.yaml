@@ -206,7 +206,7 @@ spec:
   # LAN), not a namespaceSelector. Keep the ports in sync with namespaces/proxy/.
   - to:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 80

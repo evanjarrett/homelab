@@ -26,6 +26,8 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled # has its own ${...}
   name: vllm-vision
   namespace: llm
 spec:

@@ -129,7 +129,7 @@ spec:
   egress:
   - to:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 6443

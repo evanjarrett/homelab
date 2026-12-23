@@ -23,6 +23,8 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled # has its own ${...}
   name: grafana-baked-dashboards
   namespace: monitoring
 data:

@@ -38,7 +38,7 @@ metadata:
   name: whisper
   namespace: wyoming
   annotations:
-    metallb.universe.tf/loadBalancerIPs: 192.168.3.12
+    metallb.universe.tf/loadBalancerIPs: ${VIP_PREFIX}.12
 spec:
   selector:
     app: whisper

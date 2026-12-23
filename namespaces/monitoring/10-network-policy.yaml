@@ -98,7 +98,7 @@ spec:
   ingress:
   - from:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 5170
@@ -166,7 +166,7 @@ spec:
   # node-exporter (hostNetwork) on every node
   - to:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 9100
@@ -174,7 +174,7 @@ spec:
   # /api/v1/nodes/<n>/proxy path on kubernetes.default.svc
   - to:
     - ipBlock:
-        cidr: 192.168.0.0/23
+        cidr: ${LAN_CIDR}
     ports:
     - protocol: TCP
       port: 6443

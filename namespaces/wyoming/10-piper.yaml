@@ -36,7 +36,7 @@ metadata:
   name: piper
   namespace: wyoming
   annotations:
-    metallb.universe.tf/loadBalancerIPs: 192.168.3.11
+    metallb.universe.tf/loadBalancerIPs: ${VIP_PREFIX}.11
     metallb.universe.tf/allow-shared-ip: piper
 spec:
   selector:
