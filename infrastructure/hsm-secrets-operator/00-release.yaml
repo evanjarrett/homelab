@@ -24,7 +24,31 @@ spec:
     crds: CreateReplace
     remediation:
       retries: 3
+  # The manager, discovery and agent pods all use this service account, so this
+  # gives every one of them the pull secret.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: ServiceAccount
+              name: hsm-secrets-operator
+            patch: |
+              - op: add
+                path: /imagePullSecrets
+                value:
+                  - name: atcr-login
   values:
+    # Built by Tangled CI. The chart is still 0.12.2 from GitHub Pages; 0.12.4 differs
+    # only in its version number.
+    image:
+      repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
+      tag: v0.12.4
+    discoveryImage:
+      repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
+      tag: v0.12.4
+    agentImage:
+      repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
+      tag: v0.12.4
     hsmdevice:
       enabled: true
       devices:
@@ -102,6 +126,17 @@ spec:
         - name: atcr-login
           secretType: "kubernetes.io/dockerconfigjson"
           namespace: secret-service
+          syncInterval: 300
+        # For this operator's own image. On a rebuilt cluster, create it by hand first:
+        # the operator cannot sync it before its image is pulled.
+        - name: atcr-login
+          secretType: "kubernetes.io/dockerconfigjson"
+          namespace: secrets
+          syncInterval: 300
+        # For Flux to pull the operator charts from buoy.cr.
+        - name: atcr-login
+          secretType: "kubernetes.io/dockerconfigjson"
+          namespace: flux-system
           syncInterval: 300
         - name: hermes-fastmail
           namespace: agent
