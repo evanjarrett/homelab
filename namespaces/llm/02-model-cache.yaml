@@ -1,5 +1,5 @@
 # Node-local model cache: a reusable init-container script. NFS
-# (llama-models PV, Pool-1.18.6/kubernetes/llama-models) stays the source of
+# (llm-models PV, Pool-1.18.6/kubernetes/llama-models) stays the source of
 # truth; each server keeps the files it needs on a local Longhorn volume
 # (storage class longhorn-v2-local-cache), so a restart reads weights from local
 # NVMe instead of NFS (Qwen4-35B-A3B: ~9 min over NFS).

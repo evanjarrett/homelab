@@ -138,7 +138,7 @@ spec:
       volumes:
         - name: models
           persistentVolumeClaim:
-            claimName: llama-models   # NFS
+            claimName: llm-models   # NFS
         - name: config
           configMap:
             name: radiance-config

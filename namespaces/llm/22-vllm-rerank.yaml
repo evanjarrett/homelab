@@ -117,7 +117,7 @@ spec:
       volumes:
         - name: models
           persistentVolumeClaim:
-            claimName: llama-models
+            claimName: llm-models
         - name: shm
           emptyDir:
             medium: Memory
