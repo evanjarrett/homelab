@@ -29,7 +29,6 @@ spec:
     # apex, the wildcard vhost only answers /.well-known/atproto-did.
     - "*.jarrett.app"
     - jarrett.app
-    - pds.j5t.io
   rules:
     - backendRefs:
         - name: atproto-pds
