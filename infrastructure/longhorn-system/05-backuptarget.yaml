@@ -7,12 +7,15 @@
 # replaces the chart's defaultSettings.defaultBackupStore seed (which only applied
 # on a fresh install and never reconciled the live CR — hence it couldn't be used
 # to move the target).
+#
+# The TrueNAS address comes from the secret-service `endpoints` secret. On a rebuilt
+# cluster this target stays unavailable until hsm-secrets and secret-service are up.
 apiVersion: longhorn.io/v1beta2
 kind: BackupTarget
 metadata:
   name: default
   namespace: longhorn-system
 spec:
-  backupTargetURL: "nfs://LAN_IP:/mnt/Scratch/longhorn"
+  backupTargetURL: "nfs://truenas-nfs.proxy.svc.cluster.local:/mnt/Scratch/longhorn"
   credentialSecret: ""
   pollInterval: 5m0s

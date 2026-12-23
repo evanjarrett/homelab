@@ -211,7 +211,7 @@ spec:
       volumes:
         - name: models
           persistentVolumeClaim:
-            claimName: llama-models   # NFS: source of truth for the cache
+            claimName: llm-models   # NFS: source of truth for the cache
         - name: cache
           persistentVolumeClaim:
             claimName: comfyui-cache

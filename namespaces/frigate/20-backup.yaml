@@ -56,6 +56,42 @@ subjects:
     name: frigate-backup
     namespace: frigate
 ---
+# NFS to the backup/frigate dataset. A csi volume, because the node mounts a raw
+# nfs: volume itself and cannot resolve the in-cluster TrueNAS name.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: frigate-backup-truenas
+spec:
+  capacity:
+    storage: 100Gi         # nominal; NFS ignores capacity
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    - nfsvers=4.1
+  csi:
+    driver: nfs.csi.k8s.io
+    volumeHandle: truenas-nfs-backup-frigate
+    volumeAttributes:
+      server: truenas-nfs.proxy.svc.cluster.local   # secret-service `endpoints` secret
+      share: /mnt/Pool-1.18.6/backup/frigate
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: frigate-backup-truenas
+  namespace: frigate
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: frigate-backup-truenas
+  resources:
+    requests:
+      storage: 100Gi
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -179,9 +215,8 @@ data:
                       requests:
                         storage: 100Gi
             - name: nfs
-              nfs:
-                server: LAN_IP
-                path: /mnt/Pool-1.18.6/backup/frigate
+              persistentVolumeClaim:
+                claimName: frigate-backup-truenas
 ---
 apiVersion: batch/v1
 kind: CronJob

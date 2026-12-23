@@ -120,7 +120,7 @@ spec:
       volumes:
         - name: models
           persistentVolumeClaim:
-            claimName: llama-models     # shared NFS; HF cache under hf/
+            claimName: llm-models     # shared NFS; HF cache under hf/
         - name: shm
           emptyDir:
             medium: Memory
