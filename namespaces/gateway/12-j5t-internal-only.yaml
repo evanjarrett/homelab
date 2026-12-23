@@ -1,0 +1,36 @@
+# *.j5t.io is for the home network and headscale only.
+#
+# Its DNS records point at 192.168.3.1, but that does not keep anyone out: the
+# router forwards public 443 to this same gateway for jarrett.net, and the
+# gateway picks the site by name. A client that connects to the public address
+# and asks for longhorn.j5t.io got Longhorn (seen from outside, 2026-12-23).
+#
+# Matched on the TLS server name, not the Host header: each listener is chosen
+# by server name, and a Host header can carry a port that a suffix match misses.
+# ipBlocks is the address of the connection itself, which a client cannot forge
+# the way it can X-Forwarded-For. It is the real client because the Service has
+# externalTrafficPolicy: Local (09-gateway-options.yaml); without that, outside
+# visitors would show up as node addresses and be let in.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: j5t-internal-only
+  namespace: gateway
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: jarrett-net
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notIpBlocks:
+              - 192.168.0.0/16 # home network, nodes
+              - 10.0.0.0/8     # pods and services
+              - 100.64.0.0/10  # headscale
+      when:
+        - key: connection.sni
+          values:
+            - j5t.io
+            - "*.j5t.io"
