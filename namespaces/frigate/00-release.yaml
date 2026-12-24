@@ -69,6 +69,10 @@ spec:
       type: Recreate
     image:
       tag: 0.18.4 # renovate: image=ghcr.io/blakeblackshear/frigate
+    # Without TZ the container runs in UTC, and the GenAI review prompt gets the
+    # event time from the container clock (`ui.timezone` only affects the web UI).
+    env:
+      TZ: America/Chicago
     envFromSecrets:
       - frigate
     # Corals are provided solely by the generic-device-plugin via the
