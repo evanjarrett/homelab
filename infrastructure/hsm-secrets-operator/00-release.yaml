@@ -143,6 +143,11 @@ spec:
         - name: hermes-dashboard
           namespace: agent
           syncInterval: 300
+        # Garage S3 (s3.j5t.io). Keys: GARAGE_RPC_SECRET, AWS_ACCESS_KEY_ID (GK + 32 hex),
+        # AWS_SECRET_ACCESS_KEY (64 hex).
+        - name: garage
+          namespace: garage
+          syncInterval: 300
         - name: grafana-login
           namespace: monitoring
           syncInterval: 300
