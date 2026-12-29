@@ -1,0 +1,173 @@
+# Garage: small S3 server for test sites.
+#
+# One node, one volume. Garage keeps a single copy (replication_factor 1) and
+# Longhorn replicates the volume underneath it.
+#
+# Endpoints (path-style only, region us-east-1):
+#   https://s3.j5t.io
+#   http://garage.garage.svc.cluster.local:3900
+#
+# --single-node creates the cluster layout on first boot. --default-bucket
+# creates the test-site bucket and the access key from the garage secret.
+# The key can also create more buckets. To rotate it, set a new key ID together
+# with the new secret key (Garage refuses to start if only the secret changes),
+# restart the pod, then delete the old key: garage key delete.
+#
+# Never point Longhorn's backup target here: the backups would live on the
+# volumes they protect.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-config
+  namespace: garage
+data:
+  # Mounted via subPath, so an edit does not reach the running pod. Bump the
+  # config-revision annotation below with every change.
+  garage.toml: |
+    metadata_dir = "/data/meta"
+    data_dir = "/data/blocks"
+    db_engine = "sqlite"
+    metadata_auto_snapshot_interval = "6h"
+
+    # Only one node, so there is no peer to repair from after a power cut.
+    metadata_fsync = true
+    data_fsync = true
+
+    replication_factor = 1
+    rpc_bind_addr = "[::]:3901"
+    rpc_public_addr = "127.0.0.1:3901"
+
+    [s3_api]
+    s3_region = "us-east-1"
+    api_bind_addr = "[::]:3900"
+
+    [admin]
+    api_bind_addr = "[::]:3903"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: garage-data
+  namespace: garage
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: longhorn-v2
+  resources:
+    requests:
+      storage: 100Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: garage
+  namespace: garage
+spec:
+  replicas: 1
+  # RWO volume with a single SQLite writer: never run two pods at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: garage
+  template:
+    metadata:
+      labels:
+        app: garage
+      annotations:
+        garage.j5t.io/config-revision: "1"
+    spec:
+      automountServiceAccountToken: false
+      # v2 (SPDK) volumes only attach where a v2 instance-manager runs.
+      nodeSelector:
+        storage.longhorn-v2: "true"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: garage
+          image: dxflrs/garage:v2.6.0
+          command: ["/garage", "server", "--single-node", "--default-bucket"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: GARAGE_DEFAULT_BUCKET
+              value: test-site
+            - name: GARAGE_RPC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: GARAGE_RPC_SECRET
+            - name: GARAGE_DEFAULT_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: AWS_ACCESS_KEY_ID
+            - name: GARAGE_DEFAULT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: garage
+                  key: AWS_SECRET_ACCESS_KEY
+          ports:
+            - name: s3
+              containerPort: 3900
+            - name: admin
+              containerPort: 3903
+          startupProbe:
+            httpGet:
+              path: /health
+              port: admin
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: admin
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: s3
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/garage.toml
+              subPath: garage.toml
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: garage-data
+        - name: config
+          configMap:
+            name: garage-config
+---
+# S3 only. The admin API has no token set and is not exposed here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage
+  namespace: garage
+spec:
+  selector:
+    app: garage
+  ports:
+    - name: http-s3
+      port: 3900
+      targetPort: s3
