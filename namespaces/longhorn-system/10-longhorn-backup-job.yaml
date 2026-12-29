@@ -32,14 +32,21 @@
 # snapshot-delete was held back until the ~290 stale system-backup-* snapshots
 # (06-28 -> 07-23) were purged by hand, one snapshot at a time (2026-09-28); a
 # first run would otherwise have bulk-purged them all at once. Now re-armed with
-# concurrency 1, at 05:00 so it doesn't overlap a long one-at-a-time backup run.
+# concurrency 1, 3 hours after the backup so it doesn't overlap a long
+# one-at-a-time backup run.
+#
+# RE-TIMED 2026-12-28 — cron times here are UTC, so the old "2 AM" was really 8 PM
+# US Central, when the NAS (the backup target) is most likely to be worked on. A
+# NAS reboot during the run left a stale NFS mount in a v2 instance manager.
+# Now 4 AM Central, after the NAS's own cloud backups (midnight to about 3:30 AM).
+# During daylight saving time these run one hour later by the local clock.
 apiVersion: longhorn.io/v1beta2
 kind: RecurringJob
 metadata:
   name: nightly-backup
   namespace: longhorn-system
 spec:
-  cron: "0 2 * * *"  # Daily at 2 AM
+  cron: "0 10 * * *"  # 10:00 UTC = 4 AM CST / 5 AM CDT
   task: backup
   retain: 10
   concurrency: 1  # one volume at a time — bursts kill v2 instance managers
@@ -54,7 +61,7 @@ metadata:
   name: system-backup
   namespace: longhorn-system
 spec:
-  cron: "30 2 * * *"  # Daily at 2:30 AM
+  cron: "30 10 * * *"  # 10:30 UTC = 4:30 AM CST / 5:30 AM CDT
   task: system-backup
   retain: 3
   concurrency: 3
@@ -74,7 +81,7 @@ metadata:
   name: snapshot-delete
   namespace: longhorn-system
 spec:
-  cron: "0 5 * * *"  # Daily at 5 AM (well after the serial 2 AM backup run)
+  cron: "0 13 * * *"  # 13:00 UTC = 7 AM CST / 8 AM CDT (well after the backup run)
   task: snapshot-delete
   retain: 10
   concurrency: 1  # one volume at a time — bursts kill v2 instance managers
