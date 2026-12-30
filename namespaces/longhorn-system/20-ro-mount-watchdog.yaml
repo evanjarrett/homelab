@@ -20,6 +20,11 @@
 # act if >6 pods are flagged at once (that's a systemic fault, not a stray wedge —
 # alert via logs and let a human look). Detection has no dependency on Longhorn or
 # VictoriaMetrics (the things that break) — only node-exporter + the API server.
+#
+# BLIND CHECK: if no node reports ANY Longhorn mount, read-only or not, the job fails
+# instead of saying "ok". node-exporter's chart began excluding /var/lib/kubelet, and
+# this watchdog then reported "ok" through a real outage on 2026-12-30. The mounts are
+# let back in by defaultArgs in namespaces/monitoring/01-node-metrics.yaml.
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -71,18 +76,26 @@ data:
     IPS=$(kubectl get nodes -o jsonpath='{range .items[*]}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}')
 
     uids=""
+    seen=0      # Longhorn per-pod mounts reported by any node, whatever their state
     for ip in $IPS; do
       m=$(wget -qO- --timeout=8 "http://$ip:9100/metrics" 2>/dev/null)
       if [ -z "$m" ]; then echo "$(TS) warn: scrape $ip:9100 failed/empty"; continue; fi
+      l=$(printf '%s\n' "$m" | awk '
+        /^node_filesystem_readonly\{/ && /\/dev\/longhorn\// && /\/var\/lib\/kubelet\/pods\//')
+      [ -n "$l" ] && seen=$((seen + $(printf '%s\n' "$l" | wc -l)))
       # read-only (==1) longhorn per-pod mounts; the mountpoint carries the pod UID
-      f=$(printf '%s\n' "$m" | awk '
-        /^node_filesystem_readonly\{/ && /\/dev\/longhorn\// && /\/var\/lib\/kubelet\/pods\// && $NF==1' \
+      f=$(printf '%s\n' "$l" | awk '$NF==1' \
         | sed -n 's#.*/pods/\([0-9a-f-]\{36\}\)/volumes/.*#\1#p')
       uids="$uids $f"
     done
 
+    if [ "$seen" -eq 0 ]; then
+      echo "$(TS) CRITICAL: no node reports any Longhorn mount — watchdog is blind, check node-exporter's mount-points-exclude"
+      exit 1
+    fi
+
     uids=$(printf '%s\n' $uids | sed '/^$/d' | sort -u)
-    if [ -z "$uids" ]; then echo "$(TS) ok: no read-only Longhorn mounts"; exit 0; fi
+    if [ -z "$uids" ]; then echo "$(TS) ok: none of $seen Longhorn mounts are read-only"; exit 0; fi
 
     n=$(printf '%s\n' "$uids" | wc -l | tr -d ' ')
     if [ "$n" -gt "$MAX_ACT" ]; then
