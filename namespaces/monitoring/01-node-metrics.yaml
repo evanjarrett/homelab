@@ -36,6 +36,13 @@ spec:
     # Land on every node, including control-plane nodes (which run workloads here).
     tolerations:
       - operator: Exists
+    # Overrides the chart's defaults, which skip everything under /var/lib/kubelet.
+    # longhorn-system's ro-mount-watchdog needs the per-pod CSI mounts
+    # (pods/<uid>/volumes/kubernetes.io~csi/...), so skip only the other kubelet
+    # mounts. NFS is skipped so a hung server can't stall the collector.
+    defaultArgs:
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/containerd/.+|var/lib/docker/.+|var/lib/kubelet/(plugins|plugins_registry|device-plugins)/.+|var/lib/kubelet/pods/[^/]+/(volume-subpaths|containers|etc-hosts)/.+|var/lib/kubelet/pods/[^/]+/volumes/kubernetes\.io~(secret|projected|empty-dir|downward-api|configmap|nfs|local-volume)/.+)($|/)
+      - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nfs4?|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$
     # Enable the (default-off) drm collector: exposes node_drm_gpu_busy_percent +
     # VRAM for amdgpu cards by reading /sys/class/drm. This is the only source of
     # GPU utilization for the Strix Halo APU — the AMD device-metrics-exporter

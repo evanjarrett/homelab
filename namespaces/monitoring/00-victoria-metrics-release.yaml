@@ -423,6 +423,11 @@ spec:
           # These replace the equivalent mapping the old xpumd job carried; BDFs
           # are stable for these fixed cards; update if a card is recabled.
           metric_relabel_configs:
+            # The per-pod Longhorn mounts are only for ro-mount-watchdog, which reads
+            # node-exporter directly. Don't store them: pod UIDs churn.
+            - source_labels: [__name__, mountpoint]
+              regex: "node_filesystem_.+;/var/lib/kubelet/.+"
+              action: drop
             - source_labels: [chip]
               regex: ".*0000:c3:00_0"
               target_label: card
