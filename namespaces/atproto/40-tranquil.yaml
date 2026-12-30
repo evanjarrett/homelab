@@ -1,0 +1,426 @@
+# Tranquil PDS (https://tangled.org/tranquil.farm/tranquil-pds), a second PDS
+# next to the reference one in 10-pds.yaml. It has its own hostname, database
+# and accounts, and shares only the jarrett.app handle domain with it.
+#
+# Secret `tranquil-pds` comes from the HSM (infrastructure/hsm-secrets-operator):
+#   JWT_SECRET, DPOP_SECRET, MASTER_KEY   at least 32 characters each
+#   POSTGRES_PASSWORD                     hex only, it goes into a URL
+# MASTER_KEY encrypts every account's keys in the database. A database backup
+# is useless without it, so never regenerate it.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tranquil-pds-config
+  namespace: atproto
+data:
+  # Written into the DID document of every account created here, so changing it
+  # later means a PLC operation per account.
+  PDS_HOSTNAME: "tranquil.jarrett.app"
+  # Same handle domain as the reference PDS. Neither server knows the other's
+  # accounts, so check that a name is free on both before using it.
+  PDS_USER_HANDLE_DOMAINS: "jarrett.app"
+  # Cloudflare, then the Istio gateway: the client is the second entry from the
+  # right in X-Forwarded-For. Set this to 1 if the DNS record stops being proxied.
+  TRUSTED_PROXY_COUNT: "2"
+  # 100 MiB, for Cloudflare's request body limit. Also what describeServer
+  # reports as blobUploadLimit.
+  MAX_BLOB_SIZE: "104857600"
+  INVITE_CODE_REQUIRED: "true"
+  # No mail is configured, so accounts could never pass the verification gate.
+  # Only OK because registration needs an invite. To turn mail on, set
+  # MAIL_FROM_ADDRESS and MAIL_SMARTHOST_*, add this app to
+  # allow-pds-smtp-egress, and remove this line.
+  DISABLE_ACCOUNT_VERIFICATION_GATE: "true"
+  # Same effect as the pds-age-assurance EnvoyFilter on jarrett.app.
+  PDS_AGE_ASSURANCE_OVERRIDE: "true"
+  # The default pool of 100 would use every connection Postgres allows.
+  DATABASE_MAX_CONNECTIONS: "20"
+  DATABASE_MIN_CONNECTIONS: "2"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tranquil-pds
+  namespace: atproto
+spec:
+  type: ClusterIP
+  ports:
+    - port: 3000
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app: tranquil-pds
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tranquil-pds-postgres
+  namespace: atproto
+spec:
+  type: ClusterIP
+  ports:
+    - port: 5432
+      targetPort: postgres
+      protocol: TCP
+      name: postgres
+  selector:
+    app: tranquil-pds-postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tranquil-pds
+  namespace: atproto
+spec:
+  strategy:
+    type: Recreate
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tranquil-pds
+  template:
+    metadata:
+      labels:
+        app: tranquil-pds
+    spec:
+      nodeSelector:
+        storage.longhorn-v2: "true"
+        kubernetes.io/arch: amd64  # the image has no arm64 build
+      automountServiceAccountToken: false
+      # Service links would add TRANQUIL_PDS_* variables next to the app's own
+      # TRANQUIL_PDS_CONFIG and TRANQUIL_PDS_ALLOW_INSECURE_SECRETS.
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tranquil-pds
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # Luna's build: upstream main as of 2026-12-24 (478a26f) plus CI-only
+          # changes. Newer than v0.10.0, which lacks blobUploadLimit in
+          # describeServer. Tags are commit hashes, so Renovate does not track
+          # them. Migrations run at startup and only go forward: never move to a
+          # build older than the one that last ran.
+          image: beta.seamark.cr/luna.pds.devcat.one/tranquil-pds:01ba2390f06e710f00a07731e4f48daf51dc2cd5@sha256:b646d73f40545165cbb3d4667fca52248b7378483727bbccfceef00a79ba3e51
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: tranquil-pds-config
+          env:
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: tranquil-pds
+                  key: JWT_SECRET
+            - name: DPOP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: tranquil-pds
+                  key: DPOP_SECRET
+            - name: MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: tranquil-pds
+                  key: MASTER_KEY
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tranquil-pds
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgres://tranquil_pds:$(POSTGRES_PASSWORD)@tranquil-pds-postgres:5432/pds
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          volumeMounts:
+            # Only blobs/. The web UI ships in the image one level up.
+            - name: blobs
+              mountPath: /var/lib/tranquil-pds/blobs
+          # Up to 5 minutes for database migrations.
+          startupProbe:
+            httpGet:
+              path: /xrpc/_health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /xrpc/_health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: blobs
+          persistentVolumeClaim:
+            claimName: tranquil-pds-blobs
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tranquil-pds-postgres
+  namespace: atproto
+spec:
+  serviceName: tranquil-pds-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tranquil-pds-postgres
+  template:
+    metadata:
+      labels:
+        app: tranquil-pds-postgres
+    spec:
+      nodeSelector:
+        storage.longhorn-v2: "true"
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          image: docker.io/library/postgres:18.7-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: tranquil_pds
+            - name: POSTGRES_DB
+              value: pds
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: tranquil-pds
+                  key: POSTGRES_PASSWORD
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          volumeMounts:
+            # Postgres 18 keeps its data in 18/docker below this path. Mounting
+            # at the old .../data path would lose the database on every restart.
+            - name: data
+              mountPath: /var/lib/postgresql
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "tranquil_pds", "-d", "pds", "-h", "127.0.0.1"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: tranquil-pds-postgres
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+# TLS uses the existing *.jarrett.app listener and certificate, and this exact
+# name wins over the wildcard in pds-tls-route. Needs a proxied Cloudflare record
+# for tranquil.jarrett.app.
+#
+# Handles are <name>.jarrett.app, shared with the reference PDS. Verify each with
+# a TXT record, _atproto.<name>.jarrett.app = "did=...", as the existing ones are.
+# The HTTPS method would not work here: pds-tls-route sends *.jarrett.app to the
+# reference PDS, which does not know Tranquil's accounts.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: tranquil-pds-tls-route
+  namespace: atproto
+spec:
+  parentRefs:
+    - name: jarrett-net
+      namespace: gateway
+  hostnames:
+    - tranquil.jarrett.app
+  rules:
+    - backendRefs:
+        - name: tranquil-pds
+          namespace: atproto
+          port: 3000
+      # subscribeRepos is a long-lived WebSocket.
+      timeouts:
+        request: 0s
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-tranquil-postgres-egress
+  namespace: atproto
+spec:
+  podSelector:
+    matchLabels:
+      app: tranquil-pds
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: tranquil-pds-postgres
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-tranquil-postgres-ingress
+  namespace: atproto
+spec:
+  podSelector:
+    matchLabels:
+      app: tranquil-pds-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: tranquil-pds
+      ports:
+        - protocol: TCP
+          port: 5432
+# The database holds the accounts' signing and rotation keys, so both volumes
+# are Retain. They join Longhorn's nightly backup through its default group.
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-tranquil-pds-postgres
+  namespace: longhorn-system
+  labels:
+    app: tranquil-pds-postgres
+spec:
+  size: "10737418240"
+  numberOfReplicas: 3
+  frontend: blockdev
+  accessMode: rwo
+  dataLocality: disabled
+  dataEngine: v2
+  staleReplicaTimeout: 30
+  # Must match the Longhorn instance-manager image, see 10-pds.yaml.
+  image: docker.io/longhornio/longhorn-instance-manager:v1.13.1
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-tranquil-pds-postgres
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: longhorn
+  csi:
+    driver: driver.longhorn.io
+    volumeHandle: pvc-tranquil-pds-postgres
+    fsType: ext4
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tranquil-pds-postgres
+  namespace: atproto
+spec:
+  storageClassName: longhorn
+  volumeName: pvc-tranquil-pds-postgres
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-tranquil-pds-blobs
+  namespace: longhorn-system
+  labels:
+    app: tranquil-pds-blobs
+spec:
+  size: "21474836480"
+  numberOfReplicas: 3
+  frontend: blockdev
+  accessMode: rwo
+  dataLocality: disabled
+  dataEngine: v2
+  staleReplicaTimeout: 30
+  # Must match the Longhorn instance-manager image, see 10-pds.yaml.
+  image: docker.io/longhornio/longhorn-instance-manager:v1.13.1
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-tranquil-pds-blobs
+spec:
+  capacity:
+    storage: 20Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: longhorn
+  csi:
+    driver: driver.longhorn.io
+    volumeHandle: pvc-tranquil-pds-blobs
+    fsType: ext4
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tranquil-pds-blobs
+  namespace: atproto
+spec:
+  storageClassName: longhorn
+  volumeName: pvc-tranquil-pds-blobs
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi

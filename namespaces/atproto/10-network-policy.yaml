@@ -28,7 +28,7 @@ spec:
           gateway.networking.k8s.io/gateway-name: jarrett-net
     ports:
     - protocol: TCP
-      port: 3000  # atproto-pds
+      port: 3000  # atproto-pds, tranquil-pds
     - protocol: TCP
       port: 8080  # hold01
 ---
@@ -67,7 +67,7 @@ spec:
     matchExpressions:
     - key: app
       operator: In
-      values: [atproto-pds, hold01]
+      values: [atproto-pds, hold01, tranquil-pds]
   policyTypes:
   - Egress
   egress:

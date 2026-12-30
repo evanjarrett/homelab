@@ -98,6 +98,11 @@ spec:
         - name: hold01-secrets
           namespace: atproto
           syncInterval: 300
+        # Tranquil PDS (namespaces/atproto/40-tranquil.yaml). Keys: JWT_SECRET,
+        # DPOP_SECRET, MASTER_KEY, POSTGRES_PASSWORD.
+        - name: tranquil-pds
+          namespace: atproto
+          syncInterval: 300
         # Image pull for atcr.io/evan.jarrett.net/hold.
         - name: atcr-login
           secretType: "kubernetes.io/dockerconfigjson"

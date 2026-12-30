@@ -104,7 +104,7 @@ spec:
           kubernetes.io/metadata.name: atproto
     ports:
     - protocol: TCP
-      port: 3000  # atproto-pds
+      port: 3000  # atproto-pds, tranquil-pds
     - protocol: TCP
       port: 8080  # hold01, v2-test-hooks
     - protocol: TCP
