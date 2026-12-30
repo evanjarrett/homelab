@@ -109,7 +109,7 @@ metadata:
   labels:
     app: atproto-pds
 spec:
-  size: "10737418240"
+  size: "53687091200"
   numberOfReplicas: 3
   frontend: blockdev
   accessMode: rwo
@@ -129,7 +129,7 @@ metadata:
   name: pvc-atproto-pds
 spec:
   capacity:
-    storage: 10Gi
+    storage: 50Gi
   accessModes:
     - ReadWriteOnce
   persistentVolumeReclaimPolicy: Retain
@@ -151,4 +151,4 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 10Gi
+      storage: 50Gi
