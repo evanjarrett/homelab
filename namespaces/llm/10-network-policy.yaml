@@ -34,8 +34,6 @@ spec:
         - protocol: TCP
           port: 8080 # thinking-budget, vllm-vision, llm-gateway-istio
         - protocol: TCP
-          port: 8000 # git-summarizer
-        - protocol: TCP
           port: 8188 # comfyui
 ---
 # Frigate GenAI (vllm-vision).
@@ -151,49 +149,6 @@ spec:
       ports:
         - protocol: TCP
           port: 443
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-git-summarizer-to-llama
-  namespace: llm
-spec:
-  podSelector:
-    matchLabels:
-      app: git-summarizer
-  policyTypes:
-    - Egress
-  egress:
-    - to:
-        - podSelector:
-            matchExpressions:
-              - key: app
-                operator: In
-                values: [llama-server, radiance]
-      ports:
-        - protocol: TCP
-          port: 8080
----
-# git-summarizer calls the llama-server Service, which selects llm-backend: main.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-git-summarizer-ingress
-  namespace: llm
-spec:
-  podSelector:
-    matchLabels:
-      llm-backend: main
-  policyTypes:
-    - Ingress
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: git-summarizer
-      ports:
-        - protocol: TCP
-          port: 8080
 ---
 # Semantic router wiring (30-semantic-router.yaml).
 #

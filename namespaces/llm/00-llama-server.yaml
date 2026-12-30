@@ -113,7 +113,7 @@ spec:
             - "--model"
             - "/models/qwen4/Qwen4-35B-A3B-UD-Q6_K-00001-of-00002.gguf"  # llama.cpp loads shard 2 itself
             - "--alias"
-            - "qwen4-35b-a3b,qwen3.8-27b,qwen3.6-35b"  # old names kept so existing clients (HA, Sure, frigate, git-summarizer, agent) keep working
+            - "qwen4-35b-a3b,qwen3.8-27b,qwen3.6-35b"  # old names kept so existing clients (HA, Sure, frigate, agent) keep working
             - "-ngl"
             - "999"                     # offload all layers to GPU
             - "-fa"

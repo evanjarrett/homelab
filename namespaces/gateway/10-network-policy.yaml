@@ -133,8 +133,6 @@ spec:
     - protocol: TCP
       port: 8080  # thinking-budget, vllm-vision, llm-gateway-istio
     - protocol: TCP
-      port: 8000  # git-summarizer
-    - protocol: TCP
       port: 8188  # comfyui
   - to:
     - namespaceSelector:
