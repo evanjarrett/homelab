@@ -205,7 +205,9 @@ data:
                       name: snap-pds
                     resources:
                       requests:
-                        storage: 10Gi
+                        # At least the size of pds-storage-claim (10-pds.yaml),
+                        # or the restore from the snapshot is refused.
+                        storage: 50Gi
             - name: nfs
               persistentVolumeClaim:
                 claimName: atproto-backup-truenas
