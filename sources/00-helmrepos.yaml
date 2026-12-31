@@ -106,13 +106,11 @@ metadata:
   name: hsm-secrets-helmrepo
   namespace: flux-system
 spec:
-  # Published by Tangled CI. The login is synced from the HSM; on a rebuilt cluster,
-  # create `atcr-login` in flux-system by hand first.
+  # Published by Tangled CI. Public, no login. Served from the PDS in this cluster; see
+  # the note in infrastructure/hsm-secrets-operator/00-release.yaml before a rebuild.
   type: oci
-  url: oci://buoy.cr/evan.jarrett.net
+  url: oci://beta.seamark.cr/evan.jarrett.net
   interval: 5m
-  secretRef:
-    name: atcr-login
 ---
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: HelmRepository

@@ -67,8 +67,8 @@
       "automerge": false
     },
     {
-      "description": "Private, self-built images and charts on atcr.io and buoy.cr (no Renovate creds; custom tag schemes) — don't track.",
-      "matchPackageNames": ["atcr.io/**", "buoy.cr/**", "hsm-secrets-operator"],
+      "description": "Private, self-built images and charts on atcr.io, buoy.cr and beta.seamark.cr (custom tag schemes) — don't track.",
+      "matchPackageNames": ["atcr.io/**", "buoy.cr/**", "beta.seamark.cr/**", "hsm-secrets-operator"],
       "enabled": false
     }
   ],

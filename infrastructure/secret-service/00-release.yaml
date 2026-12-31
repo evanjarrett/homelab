@@ -19,9 +19,9 @@ spec:
     remediation:
       retries: 3
   values:
-    # buoy.cr needs a login even to pull. The secret comes from the HSM.
-    imagePullSecrets:
-      - name: atcr-login
+    # Public, no login. The chart defaults to buoy.cr, which needs one.
+    image:
+      repository: beta.seamark.cr/evan.jarrett.net/secret-service-operator
     podSecurityContext:
       runAsNonRoot: true
       seccompProfile:

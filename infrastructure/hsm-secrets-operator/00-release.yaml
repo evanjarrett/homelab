@@ -24,27 +24,17 @@ spec:
     crds: CreateReplace
     remediation:
       retries: 3
-  # The manager, discovery and agent pods all use this service account, so this
-  # gives every one of them the pull secret.
-  postRenderers:
-    - kustomize:
-        patches:
-          - target:
-              kind: ServiceAccount
-              name: hsm-secrets-operator
-            patch: |
-              - op: add
-                path: /imagePullSecrets
-                value:
-                  - name: atcr-login
   values:
     # Built by Tangled CI. The chart defaults to ghcr.io; the tag follows the chart version.
+    # Public, no login. beta.seamark.cr serves the layers from the PDS at jarrett.app,
+    # which runs in this cluster and needs the `bluesky` secret from this operator. On a
+    # rebuilt cluster, use a registry that does not depend on the PDS until it is up.
     image:
-      repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
+      repository: beta.seamark.cr/evan.jarrett.net/hsm-secrets-operator
     discoveryImage:
-      repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
+      repository: beta.seamark.cr/evan.jarrett.net/hsm-secrets-operator
     agentImage:
-      repository: buoy.cr/evan.jarrett.net/hsm-secrets-operator
+      repository: beta.seamark.cr/evan.jarrett.net/hsm-secrets-operator
     hsmdevice:
       enabled: true
       devices:
