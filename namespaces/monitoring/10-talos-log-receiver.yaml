@@ -124,7 +124,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fluent-bit
-          image: cr.fluentbit.io/fluent/fluent-bit:5.2.2
+          image: cr.fluentbit.io/fluent/fluent-bit:5.2.3
           args:
             - "-c"
             - "/fluent-bit/etc/fluent-bit.conf"
